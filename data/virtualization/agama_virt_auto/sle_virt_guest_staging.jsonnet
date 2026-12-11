@@ -97,6 +97,20 @@ local urls = if repo != '' then std.split(repo, ',') else [];
             echo "ssh-keygen: $(command -v ssh-keygen || echo '<missing>')"
             ls -la /root/.ssh
             ls /etc/zypp/repos.d
+            # bsc#1289491: work around curl/libssh loading an empty key path when
+            # no client key exists, as guest_15.xml.ep does for SLE 15 guests.
+            case "{{GUEST}}" in
+              sles16sp1*)
+                echo "Apply bsc#1289491 workaround"
+                export HOME=/root
+                mkdir -p -m 700 /root/.ssh
+                if [ ! -e /root/.ssh/id_rsa ]; then
+                  ssh-keygen -q -t rsa -b 3072 -N '' -f /root/.ssh/id_rsa </dev/null || echo "ssh-keygen failed: $?"
+                fi
+                echo "HOME=$HOME"
+                ls -la /root/.ssh
+                ;;
+            esac
             curl -v -k -u root:{{PASS}} -T /root/{{GUEST}} sftp://{{SUT_IP}}/tmp/guests_ip/ --ftp-create-dirs
             echo "curl exit code: $?"
           } 2>&1 | sed -u 's/^/[report_vm_ip_to_host] /' | tee -a /var/log/report_vm_ip_to_host.log /dev/ttyS0
