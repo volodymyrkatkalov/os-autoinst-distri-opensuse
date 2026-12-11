@@ -27,9 +27,12 @@ sub screenshot_vnc_guests {
     }
 }
 
+# Upload the serial console logs that create_guest keeps for TDX and SLES 16 guests
 sub upload_serial_console_guests {
     foreach my $guest (keys %virt_autotest::common::guests) {
-        next unless ($virt_autotest::common::guests{$guest}->{launch_security} // '') eq 'tdx';
+        my $is_tdx = ($virt_autotest::common::guests{$guest}->{launch_security} // '') eq 'tdx';
+        my $is_sles16 = is_sles16_mu_virt_test() && $guest =~ /sles16/i;
+        next unless $is_tdx || $is_sles16;
         my $log = "/tmp/${guest}-serial.log";
         if (script_run("test -f '$log'") == 0) {
             upload_logs($log, failok => 1);
@@ -101,6 +104,9 @@ sub run {
             die;
         }
     }
+
+    # Keep the IP report diagnostics of SLES 16 guests also when the installation passes
+    upload_serial_console_guests() if is_sles16_mu_virt_test();
 
     # Update guests hash with IP/macaddress and add guests to /etc/hosts
     update_guests_ip_mac();

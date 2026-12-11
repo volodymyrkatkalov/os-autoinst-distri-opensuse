@@ -76,14 +76,30 @@ local urls = if repo != '' then std.split(repo, ',') else [];
           SHELL_SCRIPT='/usr/local/bin/report_vm_ip_to_host.sh'
           SERVICE_FILE='/etc/systemd/system/report_vm_ip_to_host.service'
           
-          cat << EOF > $SHELL_SCRIPT
+          # Quote the delimiter, so the script expands variables at run time, not at install time
+          cat << 'EOF' > $SHELL_SCRIPT
           #!/usr/bin/env bash
           # Report IP address to test host using guest name
           # Try eth0 first (most common), then fallback to first available interface
           ip a | grep eth0 | grep -Po '(?<=inet )[\d.]+' > /root/{{GUEST}} || \
           ip -4 addr show | grep -E "inet.*scope global" | head -1 | grep -Po '(?<=inet )[\d.]+' > /root/{{GUEST}}
           logger "SLES16 Guest {{GUEST}} IP is written into file: $(cat /root/{{GUEST}} 2>/dev/null || echo 'FAILED')"
-          curl -k -u root:{{PASS}} -T /root/{{GUEST}} sftp://{{SUT_IP}}/tmp/guests_ip/ --ftp-create-dirs
+          # Diagnostics for bsc#1289491: write the curl/libssh state and the verbose
+          # upload to the journal, to a local log and to the serial console.
+          # The test host keeps the serial console in /tmp/{{GUEST}}-serial.log.
+          {
+            echo "=== {{GUEST}} $(date -Is) ==="
+            rpm -q curl libcurl4 libssh4 libssh-config openssl openssl-3 libopenssl3 openssh-clients
+            rpm -q --qf '%{NAME}-%{VERSION}-%{RELEASE} %{DISTRIBUTION} installed %{INSTALLTIME:date}\n' curl libcurl4 libssh4
+            curl -V
+            echo "id: $(id)"
+            echo "HOME=${HOME:-<unset>}"
+            echo "ssh-keygen: $(command -v ssh-keygen || echo '<missing>')"
+            ls -la /root/.ssh
+            ls /etc/zypp/repos.d
+            curl -v -k -u root:{{PASS}} -T /root/{{GUEST}} sftp://{{SUT_IP}}/tmp/guests_ip/ --ftp-create-dirs
+            echo "curl exit code: $?"
+          } 2>&1 | sed -u 's/^/[report_vm_ip_to_host] /' | tee -a /var/log/report_vm_ip_to_host.log /dev/ttyS0
           exit 0
           EOF
           

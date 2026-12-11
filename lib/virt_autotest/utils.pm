@@ -875,6 +875,10 @@ sub create_guest {
             # Keep the PTY as well so `virsh console` remains usable.
             $extra_args = trim("console=ttyS0,115200 $extra_args");
             $virtinstall .= " --serial pty,log.file=/tmp/${name}-serial.log,log.append=on";
+        } elsif (is_sles16_mu_virt_test() && $name =~ /sles16/i) {
+            # Keep the serial console of SLES 16 guests in a log file. The installed
+            # system writes its console and the IP report diagnostics to ttyS0.
+            $virtinstall .= " --serial pty,log.file=/tmp/${name}-serial.log,log.append=on";
         }
         $virtinstall .= " --disk path=/var/lib/libvirt/images/$name.$diskformat,size=20,format=$diskformat --noautoconsole";
         $virtinstall .= " --network $network --autostart";
