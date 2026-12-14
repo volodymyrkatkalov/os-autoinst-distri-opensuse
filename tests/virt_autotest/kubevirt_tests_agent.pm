@@ -184,6 +184,7 @@ sub post_fail_hook {
     save_and_upload_log('dmesg', '/tmp/dmesg.log', {screenshot => 0});
     save_and_upload_log('systemctl list-units -l', '/tmp/systemd_units.log', {screenshot => 0});
     save_and_upload_systemd_unit_log('rke2-agent.service');
+    upload_node_logs();
 }
 
 1;

@@ -960,6 +960,36 @@ sub upload_test_results {
     }
 }
 
+sub upload_cluster_diagnostics {
+    # Collect the state of the cluster to find out why a pod does not become
+    # ready, for example a node-helper init container that cannot pull an image.
+    # Every command only reads, so it cannot die and does not change the result.
+    script_run('export PATH=$PATH:/opt/rke2/bin:/var/lib/rancher/rke2/bin KUBECONFIG=/etc/rancher/rke2/rke2.yaml');
+    # kubectl is missing when the RKE2 setup failed early
+    return if script_run('command -v kubectl');
+
+    my $kubectl = 'kubectl --request-timeout=30s';
+    my %opts = (screenshot => 0, timeout => 180);
+    my @reports = (
+        ['nodes', "$kubectl get nodes -o wide"],
+        ['pods', "$kubectl get pods -A -o wide"],
+        ['events', "$kubectl get events -A --sort-by=.lastTimestamp"],
+        ['kubevirt_ci_pods', "$kubectl -n kubevirt-ci describe pods"],
+        ['kubevirt_pods', "$kubectl -n kubevirt describe pods"],
+        ['cdi_pods', "$kubectl -n cdi describe pods"]
+    );
+    # Logs of all containers, including the init containers, of the node-helper
+    # pods. The previous containers do not always exist, so errors are kept.
+    foreach my $log ('', '--previous') {
+        my $name = $log ? 'kubevirt_ci_logs_previous' : 'kubevirt_ci_logs';
+        push @reports, [$name, "for p in \$($kubectl -n kubevirt-ci get pods -o name); do echo \"=== \$p\"; $kubectl -n kubevirt-ci logs \$p --all-containers --prefix --timestamps $log; done"];
+    }
+
+    foreach my $report (@reports) {
+        save_and_upload_log("($report->[1]) 2>&1", "/tmp/cluster_$report->[0].log", {%opts});
+    }
+}
+
 sub post_fail_hook {
     my $self = shift;
 
@@ -967,6 +997,8 @@ sub post_fail_hook {
     save_and_upload_log('dmesg', '/tmp/dmesg.log', {screenshot => 0});
     save_and_upload_log('systemctl list-units -l', '/tmp/systemd_units.log', {screenshot => 0});
     save_and_upload_systemd_unit_log('rke2-server.service');
+    upload_cluster_diagnostics();
+    upload_node_logs();
 }
 
 1;

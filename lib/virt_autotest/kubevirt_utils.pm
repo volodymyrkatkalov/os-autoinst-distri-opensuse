@@ -19,6 +19,7 @@ use testapi;
 use utils;
 use version_utils qw(is_transactional package_version_cmp);
 use bootloader_setup qw(change_grub_config);
+use Utils::Logging 'save_and_upload_log';
 
 our @EXPORT = qw(
   kubevirt_image_source
@@ -39,6 +40,7 @@ our @EXPORT = qw(
   assert_registry_image_tags
   assert_cluster_images
   assert_no_quay_pod_images
+  upload_node_logs
 );
 
 sub set_grub_timeout {
@@ -373,6 +375,19 @@ sub install_cni_plugins {
     assert_script_run("mkdir -p /opt/cni/bin");
     assert_script_run("tar -xOf cni-plugins-linux-amd64-v1.1.1.tgz ./bridge > /opt/cni/bin/cnv-bridge");
     assert_script_run("chmod +x /opt/cni/bin/cnv-bridge");
+}
+
+sub upload_node_logs {
+    # Collect the node logs of the RKE2 containerd and kubelet. It only
+    # reads files and never dies, so a post_fail_hook can call it at any time.
+    my $rke2_dir = '/var/lib/rancher/rke2';
+    my $tail = 'tail -n 5000';
+    my $ctr = "$rke2_dir/bin/ctr -a /run/k3s/containerd/containerd.sock -n k8s.io";
+    my %opts = (screenshot => 0, timeout => 120);
+
+    save_and_upload_log("$tail $rke2_dir/agent/logs/kubelet.log 2>&1", '/tmp/rke2_kubelet.log', {%opts});
+    save_and_upload_log("$tail $rke2_dir/agent/containerd/containerd.log 2>&1", '/tmp/rke2_containerd.log', {%opts});
+    save_and_upload_log("$ctr i ls -q 2>&1", '/tmp/rke2_images.log', {%opts});
 }
 
 1;
