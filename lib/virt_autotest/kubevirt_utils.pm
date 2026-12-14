@@ -27,6 +27,8 @@ our @EXPORT = qw(
   install_cni_plugins
   select_kubevirt_packages
   replace_operator_images
+  assert_manifest_images
+  packaged_testing_manifests
   get_versioned_kubevirt_release
 );
 
@@ -225,6 +227,27 @@ sub replace_operator_images {
     foreach my $manifest (@manifest_paths) {
         assert_script_run(qq(sed -E -i "s#($source)/($component_pattern):v?$version_re$release$end#$registry_host/$repo/\\2:$tag\\4#g" $manifest));
     }
+}
+
+sub assert_manifest_images {
+    # Check the manifests after the image rewrite: every virt-* and cdi-* image
+    # must come from the selected registry path, and no quay.io reference may
+    # remain. sed exits 0 when it replaces nothing, so the rewrite alone proves
+    # nothing.
+    my ($registry_path, @manifest_paths) = @_;
+    foreach my $manifest (@manifest_paths) {
+        assert_script_run(qq(! grep -E '/(virt|cdi)-[a-z-]+:[^[:space:]]' $manifest | grep -qvF '$registry_path/'));
+        assert_script_run(qq(! grep -n 'quay\\.io' $manifest));
+    }
+}
+
+sub packaged_testing_manifests {
+    # The versioned KubeVirt tests RPM is the only accepted source of the
+    # testing manifests: there is no download fallback. Name every missing file.
+    my ($testing_dir, @files) = @_;
+    my @missing = grep { script_run("test -f $testing_dir/$_") != 0 } @files;
+    die "The KubeVirt tests package does not ship @missing in $testing_dir" if @missing;
+    return map { "$testing_dir/$_" } @files;
 }
 
 sub install_cni_plugins {

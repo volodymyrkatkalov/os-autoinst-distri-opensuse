@@ -180,6 +180,37 @@ YAML
     is($kubevirt->slurp, "        image: registry.suse.de/suse/images/virt-operator:1.8.4-9.4\n" x 2, 'rewrite the virt-operator image in both forms');
 };
 
+subtest 'Check the rewritten manifests for foreign images' => sub {
+    my $dir = tempdir;
+    my $prefix = 'registry.suse.de/suse/images';
+    my $good = $dir->child('good.yaml');
+    $good->spurt("        image: $prefix/virt-operator:1.8.4-9.4\n        value: $prefix/cdi-importer:1.65.0-6.7\n        value: other.example/unrelated:1.0\n");
+    my @commands;
+    $mock->redefine(assert_script_run => sub { push @commands, $_[0]; return system('sh', '-c', $_[0]) == 0 ? 0 : die "failed: $_[0]" });
+    lives_ok { assert_manifest_images($prefix, "$good") } 'accept manifests that use the selected registry path only';
+    is(scalar @commands, 2, 'run the image and the quay.io check');
+
+    my $foreign = $dir->child('foreign.yaml');
+    $foreign->spurt("        image: $prefix/virt-operator:1.8.4-9.4\n        value: registry.suse.com/suse/sles/16.0/cdi-importer:1.65.0\n");
+    throws_ok { assert_manifest_images($prefix, "$foreign") } qr/failed/, 'reject a virt-* or cdi-* image outside the selected registry path';
+
+    my $quay = $dir->child('quay.yaml');
+    $quay->spurt("        image: $prefix/virt-operator:1.8.4-9.4\n        value: quay.io/kubevirt/disks-images-provider:v1.8.4\n");
+    throws_ok { assert_manifest_images($prefix, "$quay") } qr/failed/, 'reject a remaining quay.io reference';
+};
+
+subtest 'Accept testing manifests from the tests package only' => sub {
+    my $dir = tempdir;
+    my @files = qw(rbac-for-testing.yaml disks-images-provider.yaml uploadproxy-nodeport.yaml);
+    $mock->redefine(script_run => sub { return $_[0] =~ /^test -f (\S+)$/ && -f $1 ? 0 : 1 });
+    $dir->child($_)->spurt('') foreach @files;
+    is_deeply([packaged_testing_manifests("$dir", @files)], [map { "$dir/$_" } @files], 'return the packaged paths in order');
+
+    unlink "$dir/disks-images-provider.yaml", "$dir/uploadproxy-nodeport.yaml";
+    throws_ok { packaged_testing_manifests("$dir", @files) }
+    qr/does not ship disks-images-provider\.yaml uploadproxy-nodeport\.yaml in \Q$dir\E/, 'name every missing file instead of downloading it';
+};
+
 subtest 'The 16.1 smoke schedule selects both roles and pins the streams' => sub {
     my $schedule = Test::MockModule->new('scheduler');
     my @modules;

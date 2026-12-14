@@ -411,20 +411,11 @@ sub deploy_kubevirt_manifests {
         my $release_base = "https://github.com/kubevirt/kubevirt/releases/download/v$kubevirt_ver";
         assert_script_run("curl -fsSLO $release_base/kubevirt-operator.yaml");
         assert_script_run("curl -fsSLO $release_base/kubevirt-cr.yaml");
-        # The versioned tests package ships the testing manifests (bsc#1252126),
-        # use the upstream release copies only when the package does not
+        # The versioned tests package ships the testing manifests (bsc#1252126).
+        # There is no upstream fallback: a missing file fails the test.
         my ($kubevirt_minor) = $kubevirt_ver =~ /^(\d+\.\d+)/;
-        my $testing_dir = "/usr/share/kube-virt-$kubevirt_minor/manifests/testing";
-        @testing_manifests = ();
-        foreach my $file (qw(rbac-for-testing.yaml disks-images-provider.yaml uploadproxy-nodeport.yaml)) {
-            my $packaged = "$testing_dir/$file";
-            if (script_run("test -f $packaged") == 0) {
-                push @testing_manifests, $packaged;
-            } else {
-                assert_script_run("curl -fsSLO $release_base/$file");
-                push @testing_manifests, $file;
-            }
-        }
+        @testing_manifests = packaged_testing_manifests("/usr/share/kube-virt-$kubevirt_minor/manifests/testing",
+            qw(rbac-for-testing.yaml disks-images-provider.yaml uploadproxy-nodeport.yaml));
 
         # Image source rules live in kubevirt_utils::operator_image (incident,
         # SLFO test registry or released); this module only consumes the result.
@@ -438,6 +429,7 @@ sub deploy_kubevirt_manifests {
         replace_operator_images($registry_host, $registry_base, $tag, 'virt-operator', 'kubevirt-operator.yaml');
         # sed exits 0 when it replaces nothing, so assert the expected reference
         assert_script_run("grep -Fq '$registry_host/$registry_base/virt-operator:$tag' kubevirt-operator.yaml");
+        assert_manifest_images("$registry_host/$registry_base", 'kubevirt-operator.yaml', 'kubevirt-cr.yaml');
 
         # The versioned CDI manifests RPM installs under /usr/share/cdi-<version> and
         # references registry.suse.com images (alp/kubevirt/<image>:<version>-<release>
@@ -456,7 +448,7 @@ sub deploy_kubevirt_manifests {
         replace_operator_images($cdi_registry_host, $cdi_registry_base, $cdi_tag, 'cdi-[a-z-]+', 'cdi-operator.yaml');
         assert_script_run("grep -Fq '$cdi_registry_host/$cdi_registry_base/cdi-operator:$cdi_tag' cdi-operator.yaml");
         # every cdi-* image reference must now point at the selected registry path
-        assert_script_run("! grep -E '/cdi-[a-z-]+:' cdi-operator.yaml | grep -qvF '$cdi_registry_host/$cdi_registry_base/'");
+        assert_manifest_images("$cdi_registry_host/$cdi_registry_base", 'cdi-operator.yaml', 'cdi-cr.yaml');
 
         $operator_manifest = 'kubevirt-operator.yaml';
         $cr_manifest = 'kubevirt-cr.yaml';
