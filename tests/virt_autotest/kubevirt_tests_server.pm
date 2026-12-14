@@ -397,6 +397,8 @@ sub deploy_kubevirt_manifests {
     our $cdi_rpm_tag;
     our $kubevirt_share_prefix;
     our $local_registry_fqdn;
+    # Selected registry path and tag per component, for the runtime image check
+    my ($kubevirt_image, $cdi_image);
 
     # Workaround for failure 'MountVolume.SetUp failed for volume "local-storage" : mkdir /mnt/local-storage: read-only file system'
     assert_script_run('mkdir -p /root/tmp && mount -o bind /root/tmp /mnt') if (is_transactional);
@@ -415,6 +417,9 @@ sub deploy_kubevirt_manifests {
         # The versioned tests package ships the testing manifests (bsc#1252126).
         # There is no upstream fallback: a missing file fails the test.
         my ($kubevirt_minor) = $kubevirt_ver =~ /^(\d+\.\d+)/;
+        # default-config.json is not applied: the suite runs with the Longhorn
+        # storage classes (run_virt_tests). The package must still ship it.
+        packaged_testing_manifests("/usr/share/kube-virt-$kubevirt_minor/manifests/testing", 'default-config.json');
         @testing_manifests = packaged_testing_manifests("/usr/share/kube-virt-$kubevirt_minor/manifests/testing",
             qw(rbac-for-testing.yaml disks-images-provider.yaml uploadproxy-nodeport.yaml));
 
@@ -425,12 +430,21 @@ sub deploy_kubevirt_manifests {
             incident_component => $incident_component,
             use_slfo_test => check_var('KUBEVIRT_IMAGE_SOURCE', 'slfo-test'),
         );
+        my $kubevirt_source = kubevirt_image_source('kubevirt', $incident_component, $image_args{use_slfo_test});
+        my $cdi_source = kubevirt_image_source('cdi', $incident_component, $image_args{use_slfo_test});
         my ($registry_host, $registry_base, $tag) = operator_image(%image_args,
             component => 'kubevirt', image => 'virt-operator', version => $kubevirt_ver, rpm_tag => $kubevirt_rpm_tag);
         replace_operator_images($registry_host, $registry_base, $tag, 'virt-operator', 'kubevirt-operator.yaml');
         # sed exits 0 when it replaces nothing, so assert the expected reference
         assert_script_run("grep -Fq '$registry_host/$registry_base/virt-operator:$tag' kubevirt-operator.yaml");
         assert_manifest_images("$registry_host/$registry_base", 'kubevirt-operator.yaml', 'kubevirt-cr.yaml');
+        # The operator derives the operand images from its own registry path and
+        # tag, but the tag was picked from the virt-operator tags only. The test
+        # registry must publish it for every image that the deployment pulls.
+        $kubevirt_image = {host => $registry_host, base => $registry_base, tag => $tag};
+        assert_registry_image_tags($registry_host, $registry_base, $tag,
+            qw(virt-operator virt-api virt-controller virt-handler virt-launcher),
+            manifest_image_names("$registry_host/$registry_base", 'kubevirt-operator.yaml', 'kubevirt-cr.yaml')) if $kubevirt_source eq 'slfo-test';
 
         # The versioned CDI manifests RPM installs under /usr/share/cdi-<version> and
         # references registry.suse.com images (alp/kubevirt/<image>:<version>-<release>
@@ -450,6 +464,9 @@ sub deploy_kubevirt_manifests {
         assert_script_run("grep -Fq '$cdi_registry_host/$cdi_registry_base/cdi-operator:$cdi_tag' cdi-operator.yaml");
         # every cdi-* image reference must now point at the selected registry path
         assert_manifest_images("$cdi_registry_host/$cdi_registry_base", 'cdi-operator.yaml', 'cdi-cr.yaml');
+        $cdi_image = {host => $cdi_registry_host, base => $cdi_registry_base, tag => $cdi_tag};
+        assert_registry_image_tags($cdi_registry_host, $cdi_registry_base, $cdi_tag, 'cdi-operator',
+            manifest_image_names("$cdi_registry_host/$cdi_registry_base", 'cdi-operator.yaml', 'cdi-cr.yaml')) if $cdi_source eq 'slfo-test';
 
         $operator_manifest = 'kubevirt-operator.yaml';
         $cr_manifest = 'kubevirt-cr.yaml';
@@ -516,6 +533,13 @@ sub deploy_kubevirt_manifests {
         record_info('virt-template', script_output("kubectl -n kubevirt get kv kubevirt -o jsonpath='{.spec.configuration.virtTemplateDeployment.enabled}'", proceed_on_failure => 1));
     }
     assert_script_run("kubectl -n kubevirt wait kv kubevirt --for condition=available --timeout=30m", timeout => 1800);
+    if (is_sle('>=16.0')) {
+        # Both operators report Available: prove that the pods run the selected
+        # SUSE images and that nothing in the cluster comes from quay.io (poo#195341)
+        assert_cluster_images(namespace => 'kubevirt', prefix => "$kubevirt_image->{host}/$kubevirt_image->{base}", tag => $kubevirt_image->{tag});
+        assert_cluster_images(namespace => 'cdi', prefix => "$cdi_image->{host}/$cdi_image->{base}", tag => $cdi_image->{tag});
+        assert_no_quay_pod_images();
+    }
 
     assert_script_run("kubectl apply -f $_") foreach (@testing_manifests);
 

@@ -35,6 +35,10 @@ our @EXPORT = qw(
   replace_mirror_image
   packaged_testing_manifests
   get_versioned_kubevirt_release
+  manifest_image_names
+  assert_registry_image_tags
+  assert_cluster_images
+  assert_no_quay_pod_images
 );
 
 sub set_grub_timeout {
@@ -251,6 +255,59 @@ sub assert_no_quay_images {
     # 16.x smoke must not pull from there. Name the offending lines.
     my (@paths) = @_;
     assert_script_run(qq(! grep -Hn 'quay\\.io' $_)) foreach @paths;
+}
+
+sub manifest_image_names {
+    # Names of the virt-* and cdi-* images that the manifests reference under
+    # the selected registry path, so that each of them can be checked
+    my ($registry_path, @manifest_paths) = @_;
+    my $path_re = $registry_path =~ s/\./\\./gr;
+    my $output = script_output(qq(grep -hoE '$path_re/(virt|cdi)-[a-z-]+:' @manifest_paths | sed -e 's#.*/##' -e 's#:\$##' | sort -u || true));
+    return grep { $_ ne '' } split(/\n/, $output);
+}
+
+sub assert_registry_image_tags {
+    # Die with the image and tag when the registry lacks the pinned tag for one
+    # of the images, so a missing tag is not left to show up as an
+    # ImagePullBackOff later (bsc#1252126#c3). The operator tag was picked from
+    # the tags of the operator image only.
+    my ($host, $base, $tag, @images) = @_;
+    my %seen;
+    foreach my $image (grep { !$seen{$_}++ } @images) {
+        my $name = "$host/$base/$image";
+        my @tags = eval { _registry_tags($name, "$registry_curl https://$host/v2/$base/$image/tags/list") };
+        die "Cannot list the tags of $name: $@" if $@;
+        die "$name:$tag is not published; available tags: @tags" unless grep { $_ eq $tag } @tags;
+    }
+}
+
+sub _pod_images {
+    # One line per image of the containers and init containers of all pods
+    my ($scope) = @_;
+    my $jsonpath = q({range .items[*]}{range .spec.initContainers[*]}{.image}{"\n"}{end}{range .spec.containers[*]}{.image}{"\n"}{end}{end});
+    my %seen;
+    return sort grep { $_ ne '' && !$seen{$_}++ } split(/\n/, script_output("kubectl get pods $scope -o jsonpath='$jsonpath'"));
+}
+
+sub assert_cluster_images {
+    # After the operator reports Available, every pod image of the namespace
+    # must come from the selected registry path with the selected tag
+    my (%args) = @_;
+    my ($namespace, $prefix, $tag) = @args{qw(namespace prefix tag)};
+    die 'assert_cluster_images needs a namespace, a registry path and a tag' unless $namespace && $prefix && $tag;
+    my @images = _pod_images("-n $namespace");
+    record_info("Images in $namespace", @images ? join("\n", @images) : 'none');
+    die "No pod runs in the namespace $namespace" unless @images;
+    my @foreign = grep { $_ !~ m{^\Q$prefix\E/[^/:@]+:\Q$tag\E$} } @images;
+    die "Pod images in $namespace outside $prefix with tag $tag:\n" . join("\n", @foreign) if @foreign;
+}
+
+sub assert_no_quay_pod_images {
+    # No pod of any namespace may run an image from quay.io (poo#195341)
+    my @images = _pod_images('-A');
+    my @quay = grep { m{(^|/)quay\.io/} } @images;
+    record_info('Images of all pods', @images ? join("\n", @images) : 'none');
+    die "Pods run images from quay.io:\n" . join("\n", @quay) if @quay;
 }
 
 sub use_plain_http_pull {

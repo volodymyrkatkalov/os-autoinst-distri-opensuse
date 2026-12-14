@@ -285,6 +285,67 @@ subtest 'Accept testing manifests from the tests package only' => sub {
     qr/does not ship disks-images-provider\.yaml uploadproxy-nodeport\.yaml in \Q$dir\E/, 'name every missing file instead of downloading it';
 };
 
+subtest 'List the images that the manifests take from the selected registry' => sub {
+    my $dir = tempdir;
+    my $prefix = 'registry.suse.de/suse/images';
+    my $manifest = $dir->child('kubevirt-operator.yaml');
+    $manifest->spurt("        image: $prefix/virt-operator:1.10.0-2.10\n        value: $prefix/virt-api:1.10.0-2.10\n        value: registry.suse.deXsuse/images/virt-api:1.10.0-2.10\n        value: other.example/virt-handler:1.10.0-2.10\n        value: $prefix/virt-operator:1.10.0-2.10\n");
+    $mock->redefine(script_output => sub { return scalar qx($_[0]) });
+    is_deeply([manifest_image_names($prefix, "$manifest")], [qw(virt-api virt-operator)], 'name each image of the selected path once');
+};
+
+subtest 'Check the pinned tag for every image of the registry' => sub {
+    my @commands;
+    my %tags = ('virt-operator' => [qw(1.10.0-2.10 1.10.0-1.1)], 'virt-api' => ['1.10.0-2.10'], 'virt-handler' => ['1.10.0-1.1']);
+    $mock->redefine(script_output => sub {
+            push @commands, $_[0];
+            my ($image) = $_[0] =~ m{/v2/\S+/([^/]+)/tags/list$};
+            die "curl: (22) The requested URL returned error: 404\n" unless $tags{$image};
+            return encode_json({tags => $tags{$image}});
+    });
+    lives_ok { assert_registry_image_tags('registry.suse.de', 'suse/images', '1.10.0-2.10', qw(virt-operator virt-api virt-operator)) } 'accept images that publish the tag';
+    is(scalar @commands, 2, 'ask once per image');
+    throws_ok { assert_registry_image_tags('registry.suse.de', 'suse/images', '1.10.0-2.10', qw(virt-operator virt-handler)) }
+    qr{registry\.suse\.de/suse/images/virt-handler:1\.10\.0-2\.10 is not published; available tags: 1\.10\.0-1\.1}, 'name the image that lacks the tag';
+    throws_ok { assert_registry_image_tags('registry.suse.de', 'suse/images', '1.10.0-2.10', 'virt-launcher') }
+    qr{Cannot list the tags of registry\.suse\.de/suse/images/virt-launcher: curl: \(22\)}, 'name an image without a repository';
+};
+
+subtest 'Check the images of the pods in a namespace' => sub {
+    my $prefix = 'registry.suse.de/suse/images';
+    my ($output, @commands, @records);
+    $mock->redefine(record_info => sub { push @records, [@_] });
+    $mock->redefine(script_output => sub { push @commands, $_[0]; return $output });
+    my %args = (namespace => 'kubevirt', prefix => $prefix, tag => '1.10.0-2.10');
+
+    $output = "$prefix/virt-operator:1.10.0-2.10\n$prefix/virt-api:1.10.0-2.10\n$prefix/virt-api:1.10.0-2.10\n";
+    lives_ok { assert_cluster_images(%args) } 'accept images of the selected path and tag';
+    like($commands[0], qr/^kubectl get pods -n kubevirt -o jsonpath=.*initContainers.*containers/, 'read init containers and containers of the namespace');
+    is($records[-1][1], "$prefix/virt-api:1.10.0-2.10\n$prefix/virt-operator:1.10.0-2.10", 'record every image once');
+
+    $output = "$prefix/virt-api:1.10.0-2.10\nregistry.suse.com/suse/sles/16.1/virt-handler:1.10.0\n";
+    throws_ok { assert_cluster_images(%args) } qr{outside \Q$prefix\E with tag 1\.10\.0-2\.10:\nregistry\.suse\.com/suse/sles/16\.1/virt-handler:1\.10\.0}, 'reject an image of another registry';
+    $output = "$prefix/virt-api:1.10.0-1.1\n";
+    throws_ok { assert_cluster_images(%args) } qr/virt-api:1\.10\.0-1\.1/, 'reject another tag';
+    $output = "$prefix/virt-api:1.10.0-2.10-extra\n$prefix/sub/virt-api:1.10.0-2.10\n$prefix/virt-api\@sha256:abc\n";
+    throws_ok { assert_cluster_images(%args) } qr/sha256:abc/, 'reject prefix lookalikes, nested paths and digests';
+    $output = '';
+    throws_ok { assert_cluster_images(%args) } qr/No pod runs in the namespace kubevirt/, 'reject an empty namespace';
+    throws_ok { assert_cluster_images(namespace => 'cdi') } qr/needs a namespace, a registry path and a tag/, 'require all arguments';
+};
+
+subtest 'Reject pods that run quay.io images in any namespace' => sub {
+    my ($output, @commands);
+    $mock->redefine(record_info => sub { });
+    $mock->redefine(script_output => sub { push @commands, $_[0]; return $output });
+    $output = "docker.io/rancher/hardened-multus-cni:v4.1\nregistry.suse.de/suse/images/virt-api:1.10.0-2.10\n";
+    lives_ok { assert_no_quay_pod_images() } 'accept pods without quay.io images';
+    like($commands[0], qr/^kubectl get pods -A -o jsonpath=/, 'read all namespaces');
+    $output .= "quay.io/kubevirt/alpine-ext-kernel-boot-demo:v1.10.0\nexample.org/quay.io-mirror/a:1\n";
+    throws_ok { assert_no_quay_pod_images() } qr{^Pods run images from quay\.io:\nquay\.io/kubevirt/alpine-ext-kernel-boot-demo:v1\.10\.0}m, 'name the quay.io image';
+    unlike($@, qr/quay\.io-mirror/, 'do not flag a path that only contains the name');
+};
+
 subtest 'The 16.1 smoke schedule selects both roles and pins the streams' => sub {
     my $schedule = Test::MockModule->new('scheduler');
     my @modules;
