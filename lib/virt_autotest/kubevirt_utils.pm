@@ -29,6 +29,7 @@ our @EXPORT = qw(
   replace_operator_images
   assert_manifest_images
   assert_no_quay_images
+  use_plain_http_pull
   mirror_image
   assert_mirror_image_tags
   replace_mirror_image
@@ -250,6 +251,17 @@ sub assert_no_quay_images {
     # 16.x smoke must not pull from there. Name the offending lines.
     my (@paths) = @_;
     assert_script_run(qq(! grep -Hn 'quay\\.io' $_)) foreach @paths;
+}
+
+sub use_plain_http_pull {
+    # The private mirror serves plain HTTP (poo#195341). The node-helper pulls
+    # the demo image with ctr, which ignores the rke2 registries.yaml mirror
+    # config, and ctr -k only skips the TLS verification. Make that pull use
+    # --plain-http, then assert it: sed exits 0 when it replaces nothing.
+    my ($manifest) = @_;
+    assert_script_run(q(sed -i 's#i pull -k ${IMAGE1}#i pull --plain-http ${IMAGE1}#' ) . $manifest);
+    assert_script_run(q(grep -Fq 'i pull --plain-http ${IMAGE1}' ) . $manifest);
+    assert_script_run(q(! grep -Fn 'i pull -k ${IMAGE1}' ) . $manifest);
 }
 
 # Images the 16.x smoke takes from the private mirror (poo#195341). The mirror

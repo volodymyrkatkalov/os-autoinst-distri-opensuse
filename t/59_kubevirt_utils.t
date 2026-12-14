@@ -212,6 +212,21 @@ subtest 'Check that no quay.io reference remains' => sub {
     throws_ok { assert_no_quay_images("$clean", "$quay") } qr/failed/, 'reject a rendered file that still pulls from quay.io';
 };
 
+subtest 'Pull the node-helper image over plain HTTP' => sub {
+    my $dir = tempdir;
+    my $helper = $dir->child('node-helper.yaml');
+    $helper->spurt("  \${CTR} i pull -k \${IMAGE1}\n  \${CTR} i pull -k other:1\n");
+    my @commands;
+    $mock->redefine(assert_script_run => sub { push @commands, $_[0]; return system('sh', '-c', $_[0]) == 0 ? 0 : die "failed: $_[0]" });
+    lives_ok { use_plain_http_pull("$helper") } 'rewrite and assert the IMAGE1 pull';
+    is(scalar @commands, 3, 'rewrite, then check the new and the old pull');
+    is($helper->slurp, "  \${CTR} i pull --plain-http \${IMAGE1}\n  \${CTR} i pull -k other:1\n", 'change only the IMAGE1 pull');
+
+    my $other = $dir->child('other.yaml');
+    $other->spurt("  \${CTR} i pull -k other:1\n");
+    throws_ok { use_plain_http_pull("$other") } qr/failed/, 'reject a rendered file without the IMAGE1 pull';
+};
+
 subtest 'Build the mirror image reference without a v prefix' => sub {
     is(mirror_image('mirror.example', 'disks-images-provider', '1.8.4'), 'mirror.example:5000/disks-images-provider:1.8.4', 'host, port 5000, image and plain x.y.z tag');
     throws_ok { mirror_image('mirror.example', 'disks-images-provider') } qr/needs a registry, an image and a version/, 'require a version';

@@ -482,7 +482,10 @@ sub deploy_kubevirt_manifests {
     assert_script_run("curl -JLO https://gitlab.suse.de/virtualization/kubevirt-ci/-/raw/c41969bca710335f7966b1588abca9958a33ff24/node-helper.yaml.in");
     assert_script_run("sed -e 's#__IMAGE1__#$image1#g' -e 's#__TAG1__#$tag1#g' -e 's#__PRE_PULL__#$pre_pull#g' node-helper.yaml.in > node-helper.yaml");
     # The rendered node-helper carries the demo image and the pre-pull list
-    assert_no_quay_images('node-helper.yaml') if (is_sle('>=16.0'));
+    if (is_sle('>=16.0')) {
+        assert_no_quay_images('node-helper.yaml');
+        use_plain_http_pull('node-helper.yaml');
+    }
     assert_script_run("kubectl apply -f node-helper.yaml");
 
     my $node_helper_patch = "node-helper-patch.yaml";
