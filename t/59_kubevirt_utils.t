@@ -222,6 +222,14 @@ subtest 'Pull the node-helper image over plain HTTP' => sub {
     is(scalar @commands, 3, 'rewrite, then check the new and the old pull');
     is($helper->slurp, "  \${CTR} i pull --plain-http \${IMAGE1}\n  \${CTR} i pull -k other:1\n", 'change only the IMAGE1 pull');
 
+    # The node-helper patch pulls with --local; keep it and skip the PRE_PULL loop
+    my $patch = $dir->child('node-helper-patch.yaml');
+    $patch->spurt("  \${CTR} i pull -k --local \${IMAGE1} > /dev/null\n  \${CTR} i pull -k --local \${i} > /dev/null\n");
+    @commands = ();
+    lives_ok { use_plain_http_pull("$patch") } 'rewrite and assert the IMAGE1 pull with --local';
+    is(scalar @commands, 3, 'rewrite, then check the new and the old pull');
+    is($patch->slurp, "  \${CTR} i pull --plain-http --local \${IMAGE1} > /dev/null\n  \${CTR} i pull -k --local \${i} > /dev/null\n", 'keep --local and leave the PRE_PULL loop at -k');
+
     my $other = $dir->child('other.yaml');
     $other->spurt("  \${CTR} i pull -k other:1\n");
     throws_ok { use_plain_http_pull("$other") } qr/failed/, 'reject a rendered file without the IMAGE1 pull';

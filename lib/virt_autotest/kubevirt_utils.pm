@@ -316,11 +316,14 @@ sub use_plain_http_pull {
     # The private mirror serves plain HTTP (poo#195341). The node-helper pulls
     # the demo image with ctr, which ignores the rke2 registries.yaml mirror
     # config, and ctr -k only skips the TLS verification. Make that pull use
-    # --plain-http, then assert it: sed exits 0 when it replaces nothing.
+    # --plain-http, then assert it: sed exits 0 when it replaces nothing. Handle
+    # both the rendered node-helper.yaml ("i pull -k ${IMAGE1}") and the
+    # node-helper-patch.yaml ("i pull -k --local ${IMAGE1}"), and keep --local.
+    # The PRE_PULL loop pulls ${i} from registry.suse.de over https: leave it.
     my ($manifest) = @_;
-    assert_script_run(q(sed -i 's#i pull -k ${IMAGE1}#i pull --plain-http ${IMAGE1}#' ) . $manifest);
-    assert_script_run(q(grep -Fq 'i pull --plain-http ${IMAGE1}' ) . $manifest);
-    assert_script_run(q(! grep -Fn 'i pull -k ${IMAGE1}' ) . $manifest);
+    assert_script_run(q(sed -i -e 's#i pull -k --local ${IMAGE1}#i pull --plain-http --local ${IMAGE1}#' -e 's#i pull -k ${IMAGE1}#i pull --plain-http ${IMAGE1}#' ) . $manifest);
+    assert_script_run(q(grep -Eq 'i pull --plain-http( --local)? \$\{IMAGE1\}' ) . $manifest);
+    assert_script_run(q(! grep -En 'i pull -k( --local)? \$\{IMAGE1\}' ) . $manifest);
 }
 
 # Images the 16.x smoke takes from the private mirror (poo#195341). The mirror

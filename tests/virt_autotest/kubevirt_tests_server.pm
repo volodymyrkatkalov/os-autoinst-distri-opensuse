@@ -507,6 +507,8 @@ sub deploy_kubevirt_manifests {
 
     my $node_helper_patch = "node-helper-patch.yaml";
     assert_script_run("curl " . data_url("virt_autotest/kubevirt_tests/$node_helper_patch") . " -o $node_helper_patch");
+    # The patch replaces the init container command, so it needs the plain HTTP pull as well
+    use_plain_http_pull($node_helper_patch) if (is_sle('>=16.0'));
     assert_script_run("kubectl -n kubevirt-ci patch daemonset node-helper --patch-file $node_helper_patch");
     assert_script_run("kubectl -n kubevirt-ci rollout status daemonset node-helper --timeout=40m", timeout => 2400);
 
