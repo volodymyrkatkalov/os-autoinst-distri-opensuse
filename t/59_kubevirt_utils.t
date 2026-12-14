@@ -235,6 +235,26 @@ subtest 'Pull the node-helper image over plain HTTP' => sub {
     throws_ok { use_plain_http_pull("$other") } qr/failed/, 'reject a rendered file without the IMAGE1 pull';
 };
 
+subtest 'Rename the pr-helper image in pre-pull.sh' => sub {
+    my $dir = tempdir;
+    my $script = $dir->child('pre-pull.sh');
+    my @commands;
+    $mock->redefine(assert_script_run => sub { push @commands, $_[0]; return system('sh', '-c', $_[0]) == 0 ? 0 : die "failed: $_[0]" });
+    my $list = "KUBEVIRT_IMAGES=\"\n    libguestfs-tools\n    pr-helper\n    virt-api\n    virt-operator\n\"\n";
+    $script->spurt("KUBEVIRT_OPERATOR=/tmp/pr-helper\n$list");
+    lives_ok { use_virt_pr_helper_image("$script") } 'rename and assert the pr-helper entry';
+    is(scalar @commands, 3, 'rewrite, then check the new and the old entry');
+    is($script->slurp, "KUBEVIRT_OPERATOR=/tmp/pr-helper\n" . $list =~ s/    pr-helper/    virt-pr-helper/r,
+        'change only the list entry and keep the other images');
+
+    @commands = ();
+    lives_ok { use_virt_pr_helper_image("$script") } 'accept a script that already uses virt-pr-helper';
+
+    my $other = $dir->child('other.sh');
+    $other->spurt("KUBEVIRT_IMAGES=\"\n    virt-api\n\"\n");
+    throws_ok { use_virt_pr_helper_image("$other") } qr/failed/, 'reject a script without the pr-helper entry';
+};
+
 subtest 'Build the mirror image reference without a v prefix' => sub {
     is(mirror_image('mirror.example', 'disks-images-provider', '1.8.4'), 'mirror.example:5000/disks-images-provider:1.8.4', 'host, port 5000, image and plain x.y.z tag');
     throws_ok { mirror_image('mirror.example', 'disks-images-provider') } qr/needs a registry, an image and a version/, 'require a version';

@@ -31,6 +31,7 @@ our @EXPORT = qw(
   assert_manifest_images
   assert_no_quay_images
   use_plain_http_pull
+  use_virt_pr_helper_image
   mirror_image
   assert_mirror_image_tags
   replace_mirror_image
@@ -324,6 +325,18 @@ sub use_plain_http_pull {
     assert_script_run(q(sed -i -e 's#i pull -k --local ${IMAGE1}#i pull --plain-http --local ${IMAGE1}#' -e 's#i pull -k ${IMAGE1}#i pull --plain-http ${IMAGE1}#' ) . $manifest);
     assert_script_run(q(grep -Eq 'i pull --plain-http( --local)? \$\{IMAGE1\}' ) . $manifest);
     assert_script_run(q(! grep -En 'i pull -k( --local)? \$\{IMAGE1\}' ) . $manifest);
+}
+
+sub use_virt_pr_helper_image {
+    # SUSE ships the pr-helper image as virt-pr-helper (poo#195341), but the
+    # KUBEVIRT_IMAGES list of pre-pull.sh carries the upstream name and the
+    # registry answers 404 for it. Rename that list entry only: the other
+    # entries and the manifest paths stay unchanged. sed exits 0 when it
+    # replaces nothing, so assert both the new and the old entry.
+    my ($script) = @_;
+    assert_script_run(qq(sed -i -E 's#^([[:space:]]+)pr-helper\$#\\1virt-pr-helper#' $script));
+    assert_script_run(qq(grep -Eq '^[[:space:]]+virt-pr-helper\$' $script));
+    assert_script_run(qq(! grep -En '^[[:space:]]+pr-helper\$' $script));
 }
 
 # Images the 16.x smoke takes from the private mirror (poo#195341). The mirror

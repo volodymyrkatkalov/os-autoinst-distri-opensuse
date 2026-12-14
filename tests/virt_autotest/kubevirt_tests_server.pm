@@ -495,6 +495,8 @@ sub deploy_kubevirt_manifests {
     my $pre_pull_sed = "-e 's|^KUBEVIRT_OPERATOR=.*|KUBEVIRT_OPERATOR=$operator_manifest|'";
     $pre_pull_sed .= " -e 's|^CDI_OPERATOR=.*|CDI_OPERATOR=$cdi_operator_manifest|'" if (is_sle('>=16.0'));
     assert_script_run("sed -i $pre_pull_sed pre-pull.sh");
+    # SUSE publishes the image as virt-pr-helper, not as the upstream pr-helper
+    use_virt_pr_helper_image('pre-pull.sh') if (is_sle('>=16.0'));
     my $pre_pull = script_output('sh pre-pull.sh');
     assert_script_run("curl -JLO https://gitlab.suse.de/virtualization/kubevirt-ci/-/raw/c41969bca710335f7966b1588abca9958a33ff24/node-helper.yaml.in");
     assert_script_run("sed -e 's#__IMAGE1__#$image1#g' -e 's#__TAG1__#$tag1#g' -e 's#__PRE_PULL__#$pre_pull#g' node-helper.yaml.in > node-helper.yaml");
