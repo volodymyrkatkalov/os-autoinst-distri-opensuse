@@ -214,10 +214,16 @@ sub replace_operator_images {
     my ($version) = $tag =~ /^([^-]+)/;
     my $version_re = $version;
     $version_re =~ s/\./\\./g;
-    # Match the complete tag and keep its trailing separator or quote.
+    # The image prefix depends on where the manifest comes from: upstream uses
+    # quay.io/kubevirt, the SUSE manifests RPMs use registry.suse.com/alp/kubevirt
+    # (tag VERSION-RELEASE) or registry.suse.com/suse/sles/<os version> (tag VERSION).
+    my $source = q{quay\.io/kubevirt|registry\.suse\.com/alp/kubevirt|registry\.suse\.com/suse/sles/[0-9.]+};
+    # An optional numeric RPM release is part of the tag. Match the complete tag
+    # and keep its trailing separator or quote.
+    my $release = q{(-[0-9][0-9.]*)?};
     my $end = q{([[:space:]\"']|$)};
     foreach my $manifest (@manifest_paths) {
-        assert_script_run(qq(sed -E -i "s#quay\\.io/kubevirt/($component_pattern):v?$version_re$end#$registry_host/$repo/\\1:$tag\\2#g" $manifest));
+        assert_script_run(qq(sed -E -i "s#($source)/($component_pattern):v?$version_re$release$end#$registry_host/$repo/\\2:$tag\\4#g" $manifest));
     }
 }
 

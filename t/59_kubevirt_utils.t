@@ -133,6 +133,53 @@ YAML
 YAML
 };
 
+subtest 'Rewrite the image forms of the SUSE manifests RPMs' => sub {
+    my $dir = tempdir;
+    my $manifest = $dir->child('cdi-operator.yaml');
+    # alp/kubevirt carries the RPM VERSION-RELEASE, suse/sles/<os version> the plain VERSION
+    $manifest->spurt(<<'YAML');
+        - name: OPERATOR_VERSION
+          value: 1.65.0-160000.3.1
+        - name: CONTROLLER_IMAGE
+          value: registry.suse.com/alp/kubevirt/cdi-controller:1.65.0-160000.3.1
+        - name: IMPORTER_IMAGE
+          value: "registry.suse.com/suse/sles/16.0/cdi-importer:1.65.0"
+        - name: CLONER_IMAGE
+          value: 'registry.suse.com/suse/sles/16.1/cdi-cloner:1.65.0-3.4' # a quoted operand
+        image: registry.suse.com/alp/kubevirt/cdi-operator:1.65.0-160000.3.1
+        image: registry.suse.com/suse/sles/16.0/cdi-operator:v1.65.0
+        value: registry.suse.com/alp/kubevirt/cdi-importer:1.65.0-rc.1
+        value: registry.suse.com/alp/kubevirt/cdi-importer:1.65.01
+        value: registry.suse.com/alp/kubevirt/cdi-importer:1.66.0-160000.1.1
+        value: registry.suse.com/alp/kubevirt/unrelated:1.65.0-160000.3.1
+        value: registry.example.com/alp/kubevirt/cdi-importer:1.65.0-160000.3.1
+YAML
+    $mock->redefine(assert_script_run => sub { is(system('sh', '-c', $_[0]), 0, 'manifest rewrite ran successfully') });
+    replace_operator_images('registry.suse.de', 'suse/images', '1.65.0-6.7', 'cdi-[a-z-]+', "$manifest");
+    is($manifest->slurp, <<'YAML', 'rewrite both SUSE registry forms and keep other references');
+        - name: OPERATOR_VERSION
+          value: 1.65.0-160000.3.1
+        - name: CONTROLLER_IMAGE
+          value: registry.suse.de/suse/images/cdi-controller:1.65.0-6.7
+        - name: IMPORTER_IMAGE
+          value: "registry.suse.de/suse/images/cdi-importer:1.65.0-6.7"
+        - name: CLONER_IMAGE
+          value: 'registry.suse.de/suse/images/cdi-cloner:1.65.0-6.7' # a quoted operand
+        image: registry.suse.de/suse/images/cdi-operator:1.65.0-6.7
+        image: registry.suse.de/suse/images/cdi-operator:1.65.0-6.7
+        value: registry.suse.com/alp/kubevirt/cdi-importer:1.65.0-rc.1
+        value: registry.suse.com/alp/kubevirt/cdi-importer:1.65.01
+        value: registry.suse.com/alp/kubevirt/cdi-importer:1.66.0-160000.1.1
+        value: registry.suse.com/alp/kubevirt/unrelated:1.65.0-160000.3.1
+        value: registry.example.com/alp/kubevirt/cdi-importer:1.65.0-160000.3.1
+YAML
+
+    my $kubevirt = $dir->child('kubevirt-operator.yaml');
+    $kubevirt->spurt("        image: registry.suse.com/alp/kubevirt/virt-operator:1.8.4-160000.3.1\n        image: quay.io/kubevirt/virt-operator:v1.8.4\n");
+    replace_operator_images('registry.suse.de', 'suse/images', '1.8.4-9.4', 'virt-operator', "$kubevirt");
+    is($kubevirt->slurp, "        image: registry.suse.de/suse/images/virt-operator:1.8.4-9.4\n" x 2, 'rewrite the virt-operator image in both forms');
+};
+
 subtest 'The 16.1 smoke schedule selects both roles and pins the streams' => sub {
     my $schedule = Test::MockModule->new('scheduler');
     my @modules;

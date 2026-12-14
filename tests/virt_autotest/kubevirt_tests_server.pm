@@ -440,21 +440,23 @@ sub deploy_kubevirt_manifests {
         assert_script_run("grep -Fq '$registry_host/$registry_base/virt-operator:$tag' kubevirt-operator.yaml");
 
         # The versioned CDI manifests RPM installs under /usr/share/cdi-<version> and
-        # references a quay.io tag upstream never published (its tags are 'v'-prefixed),
-        # so rewrite every cdi-* image reference to the SUSE builds like the kubevirt one
+        # references registry.suse.com images (alp/kubevirt/<image>:<version>-<release>
+        # or suse/sles/<os version>/<image>:<version>), so rewrite every cdi-* image
+        # reference to the selected build like the kubevirt one
         die "Unexpected CDI manifests package name: $cdi_manifests_pkg" unless $cdi_manifests_pkg =~ /containerized-data-importer([0-9.]+)-manifests/;
         assert_script_run("cp /usr/share/cdi-$1/manifests/release/cdi-operator.yaml /usr/share/cdi-$1/manifests/release/cdi-cr.yaml .");
         $cdi_operator_manifest = 'cdi-operator.yaml';
         $cdi_cr_manifest = 'cdi-cr.yaml';
         my ($cdi_registry_host, $cdi_registry_base, $cdi_tag) = operator_image(%image_args,
             component => 'cdi', image => 'cdi-operator', version => $cdi_ver, rpm_tag => $cdi_rpm_tag);
-        # The manifests carry the non-v quay tag on the operator image: line AND in
+        # The manifests carry the image on the operator image: line AND in
         # the CONTROLLER/IMPORTER/CLONER/OVIRT_POPULATOR/APISERVER/UPLOAD_SERVER/
         # UPLOAD_PROXY env values; rewrite every cdi-* reference component-wise so
-        # no operand is left pointing at a tag quay never published
+        # no operand is left pointing at another registry or tag
         replace_operator_images($cdi_registry_host, $cdi_registry_base, $cdi_tag, 'cdi-[a-z-]+', 'cdi-operator.yaml');
         assert_script_run("grep -Fq '$cdi_registry_host/$cdi_registry_base/cdi-operator:$cdi_tag' cdi-operator.yaml");
-        assert_script_run("! grep -q \"quay.io/kubevirt/cdi-.*:$cdi_ver\" cdi-operator.yaml");
+        # every cdi-* image reference must now point at the selected registry path
+        assert_script_run("! grep -E '/cdi-[a-z-]+:' cdi-operator.yaml | grep -qvF '$cdi_registry_host/$cdi_registry_base/'");
 
         $operator_manifest = 'kubevirt-operator.yaml';
         $cr_manifest = 'kubevirt-cr.yaml';
