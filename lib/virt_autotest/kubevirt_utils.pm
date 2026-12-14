@@ -28,6 +28,10 @@ our @EXPORT = qw(
   select_kubevirt_packages
   replace_operator_images
   assert_manifest_images
+  assert_no_quay_images
+  mirror_image
+  assert_mirror_image_tags
+  replace_mirror_image
   packaged_testing_manifests
   get_versioned_kubevirt_release
 );
@@ -239,6 +243,46 @@ sub assert_manifest_images {
         assert_script_run(qq(! grep -E '/(virt|cdi)-[a-z-]+:[^[:space:]]' $manifest | grep -qvF '$registry_path/'));
         assert_script_run(qq(! grep -n 'quay\\.io' $manifest));
     }
+}
+
+sub assert_no_quay_images {
+    # No applied or rendered content may reference quay.io (poo#195341): the
+    # 16.x smoke must not pull from there. Name the offending lines.
+    my (@paths) = @_;
+    assert_script_run(qq(! grep -Hn 'quay\\.io' $_)) foreach @paths;
+}
+
+# Images the 16.x smoke takes from the private mirror (poo#195341). The mirror
+# holds them as top-level repositories tagged with the full x.y.z version,
+# without a leading v.
+
+sub mirror_image {
+    my ($registry, $image, $version) = @_;
+    die "mirror_image needs a registry, an image and a version" unless $registry && $image && $version;
+    return "$registry:5000/$image:$version";
+}
+
+sub assert_mirror_image_tags {
+    # Die with the image and tag when the mirror lacks one of the images, so a
+    # missing tag is not left to show up as an ImagePullBackOff later
+    my ($registry, $version, @images) = @_;
+    foreach my $image (@images) {
+        my $url = "http://$registry:5000/v2/$image/tags/list";
+        my @tags = eval { _registry_tags("$registry:5000/$image", "$registry_curl $url") };
+        die "Cannot list the tags of $image in the mirror $registry:5000: $@" if $@;
+        die "Image $image:$version is missing in the mirror $registry:5000; available tags: @tags" unless grep { $_ eq $version } @tags;
+    }
+}
+
+sub replace_mirror_image {
+    # Point the quay.io/kubevirt reference of one image at the mirror, then
+    # assert it: sed exits 0 when it replaces nothing.
+    my ($registry, $image, $version, $manifest) = @_;
+    my $mirror = mirror_image($registry, $image, $version);
+    my $version_re = $version =~ s/\./\\./gr;
+    assert_script_run(qq(sed -E -i "s#quay\\.io/kubevirt/$image:v?$version_re([[:space:]\\"']|\$)#$mirror\\1#g" $manifest));
+    assert_script_run("grep -Fq '$mirror' $manifest");
+    assert_script_run(qq(! grep -n 'quay\\.io/kubevirt/$image' $manifest));
 }
 
 sub packaged_testing_manifests {

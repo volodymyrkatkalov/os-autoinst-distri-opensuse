@@ -199,6 +199,65 @@ subtest 'Check the rewritten manifests for foreign images' => sub {
     throws_ok { assert_manifest_images($prefix, "$quay") } qr/failed/, 'reject a remaining quay.io reference';
 };
 
+subtest 'Check that no quay.io reference remains' => sub {
+    my $dir = tempdir;
+    my $clean = $dir->child('clean.yaml');
+    $clean->spurt("image: kubevirt-registry.example:5000/disks-images-provider:1.8.4\n");
+    my $quay = $dir->child('quay.yaml');
+    $quay->spurt("image: kubevirt-registry.example:5000/a:1\nvalue: quay.io/kubevirt/alpine-ext-kernel-boot-demo:v1.8.4\n");
+    my @commands;
+    $mock->redefine(assert_script_run => sub { push @commands, $_[0]; return system('sh', '-c', $_[0]) == 0 ? 0 : die "failed: $_[0]" });
+    lives_ok { assert_no_quay_images("$clean", "$clean") } 'accept content without quay.io';
+    is(scalar @commands, 2, 'check each path');
+    throws_ok { assert_no_quay_images("$clean", "$quay") } qr/failed/, 'reject a rendered file that still pulls from quay.io';
+};
+
+subtest 'Build the mirror image reference without a v prefix' => sub {
+    is(mirror_image('mirror.example', 'disks-images-provider', '1.8.4'), 'mirror.example:5000/disks-images-provider:1.8.4', 'host, port 5000, image and plain x.y.z tag');
+    throws_ok { mirror_image('mirror.example', 'disks-images-provider') } qr/needs a registry, an image and a version/, 'require a version';
+};
+
+subtest 'Die when the mirror lacks an image or tag' => sub {
+    my @commands;
+    $mock->redefine(script_output => sub { push @commands, $_[0]; return encode_json({tags => [qw(1.7.4 1.8.4 1.9.1)]}) });
+    lives_ok { assert_mirror_image_tags('mirror.example', '1.8.4', qw(alpine-ext-kernel-boot-demo disks-images-provider)) } 'accept images that carry the tag';
+    like($commands[1], qr{http://mirror\.example:5000/v2/disks-images-provider/tags/list$}, 'ask the plain-HTTP mirror for the tag list');
+
+    throws_ok { assert_mirror_image_tags('mirror.example', '1.8.3', 'disks-images-provider') }
+qr{Image disks-images-provider:1\.8\.3 is missing in the mirror mirror\.example:5000; available tags: 1\.7\.4 1\.8\.4 1\.9\.1}, 'name the image, the tag and the available tags';
+
+    $mock->redefine(script_output => sub { die "curl: (22) The requested URL returned error: 404\n" });
+    throws_ok { assert_mirror_image_tags('mirror.example', '1.8.4', 'disks-images-provider') }
+    qr/Cannot list the tags of disks-images-provider in the mirror mirror\.example:5000: curl: \(22\)/, 'name the image when the repository is missing';
+};
+
+subtest 'Rewrite the disks-images-provider image to the mirror' => sub {
+    my $dir = tempdir;
+    my $manifest = $dir->child('disks-images-provider.yaml');
+    $manifest->spurt(<<'YAML');
+        image: quay.io/kubevirt/disks-images-provider:v1.8.4
+        image: "quay.io/kubevirt/disks-images-provider:1.8.4"
+        image: quay.io/kubevirt/disks-images-provider:v1.8.41
+        image: quay.io/kubevirt/other:v1.8.4
+YAML
+    $mock->redefine(assert_script_run => sub { return system('sh', '-c', $_[0]) == 0 ? 0 : die "failed: $_[0]" });
+    throws_ok { replace_mirror_image('mirror.example', 'disks-images-provider', '1.8.4', "$manifest") }
+    qr/failed/, 'reject a leftover quay.io reference of the image (other tag)';
+    is($manifest->slurp, <<'YAML', 'rewrite the exact version only, in both quoting forms');
+        image: mirror.example:5000/disks-images-provider:1.8.4
+        image: "mirror.example:5000/disks-images-provider:1.8.4"
+        image: quay.io/kubevirt/disks-images-provider:v1.8.41
+        image: quay.io/kubevirt/other:v1.8.4
+YAML
+
+    $manifest->spurt("        image: quay.io/kubevirt/disks-images-provider:v1.8.4\n");
+    lives_ok { replace_mirror_image('mirror.example', 'disks-images-provider', '1.8.4', "$manifest") } 'accept a fully rewritten manifest';
+    is($manifest->slurp, "        image: mirror.example:5000/disks-images-provider:1.8.4\n", 'use the mirror path and the tag without v');
+
+    $manifest->spurt("        image: example.org/disks-images-provider:v1.8.4\n");
+    throws_ok { replace_mirror_image('mirror.example', 'disks-images-provider', '1.8.4', "$manifest") } qr/failed/, 'fail when there is nothing to rewrite';
+};
+
 subtest 'Accept testing manifests from the tests package only' => sub {
     my $dir = tempdir;
     my @files = qw(rbac-for-testing.yaml disks-images-provider.yaml uploadproxy-nodeport.yaml);

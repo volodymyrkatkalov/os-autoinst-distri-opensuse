@@ -396,6 +396,7 @@ sub deploy_kubevirt_manifests {
     our $kubevirt_rpm_tag;
     our $cdi_rpm_tag;
     our $kubevirt_share_prefix;
+    our $local_registry_fqdn;
 
     # Workaround for failure 'MountVolume.SetUp failed for volume "local-storage" : mkdir /mnt/local-storage: read-only file system'
     assert_script_run('mkdir -p /root/tmp && mount -o bind /root/tmp /mnt') if (is_transactional);
@@ -452,10 +453,25 @@ sub deploy_kubevirt_manifests {
 
         $operator_manifest = 'kubevirt-operator.yaml';
         $cr_manifest = 'kubevirt-cr.yaml';
+
+        # The 16.x smoke must not pull from quay.io (poo#195341): the kernel-boot
+        # demo and disks-images-provider images come from the private mirror,
+        # tagged with the full x.y.z version of the tests RPM, without the v.
+        # Fail early, naming the image and tag, when the mirror lacks one.
+        assert_mirror_image_tags($local_registry_fqdn, $kubevirt_ver, qw(alpine-ext-kernel-boot-demo disks-images-provider));
+        # The packaged manifest is read-only, so rewrite a copy and apply that
+        foreach my $manifest (@testing_manifests) {
+            next unless basename($manifest) eq 'disks-images-provider.yaml';
+            assert_script_run("cp $manifest .");
+            $manifest = 'disks-images-provider.yaml';
+            replace_mirror_image($local_registry_fqdn, 'disks-images-provider', $kubevirt_ver, $manifest);
+        }
+        assert_no_quay_images($operator_manifest, $cr_manifest, $cdi_operator_manifest, $cdi_cr_manifest, @testing_manifests);
     }
 
     # Workaround for bsc#1199448
     my $image1 = "quay.io/kubevirt/alpine-ext-kernel-boot-demo:v$kubevirt_ver";
+    $image1 = mirror_image($local_registry_fqdn, 'alpine-ext-kernel-boot-demo', $kubevirt_ver) if (is_sle('>=16.0'));
     my $tag1 = "registry:5000/kubevirt/alpine-ext-kernel-boot-demo:devel";
     assert_script_run("curl -JLO https://gitlab.suse.de/virtualization/kubevirt-ci/-/raw/c41969bca710335f7966b1588abca9958a33ff24/pre-pull.sh");
     # pre-pull.sh greps the operator manifests to derive the images to pre-pull
@@ -464,7 +480,10 @@ sub deploy_kubevirt_manifests {
     assert_script_run("sed -i $pre_pull_sed pre-pull.sh");
     my $pre_pull = script_output('sh pre-pull.sh');
     assert_script_run("curl -JLO https://gitlab.suse.de/virtualization/kubevirt-ci/-/raw/c41969bca710335f7966b1588abca9958a33ff24/node-helper.yaml.in");
-    assert_script_run("sed -e 's#__IMAGE1__#$image1#g' -e 's#__TAG1__#$tag1#g' -e 's#__PRE_PULL__#$pre_pull#g' node-helper.yaml.in | kubectl apply -f -");
+    assert_script_run("sed -e 's#__IMAGE1__#$image1#g' -e 's#__TAG1__#$tag1#g' -e 's#__PRE_PULL__#$pre_pull#g' node-helper.yaml.in > node-helper.yaml");
+    # The rendered node-helper carries the demo image and the pre-pull list
+    assert_no_quay_images('node-helper.yaml') if (is_sle('>=16.0'));
+    assert_script_run("kubectl apply -f node-helper.yaml");
 
     my $node_helper_patch = "node-helper-patch.yaml";
     assert_script_run("curl " . data_url("virt_autotest/kubevirt_tests/$node_helper_patch") . " -o $node_helper_patch");
