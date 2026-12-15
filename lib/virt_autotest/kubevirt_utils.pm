@@ -42,6 +42,7 @@ our @EXPORT = qw(
   assert_cluster_images
   assert_no_quay_pod_images
   upload_node_logs
+  upload_host_selinux_report
 );
 
 sub set_grub_timeout {
@@ -404,6 +405,30 @@ sub upload_node_logs {
     save_and_upload_log("$tail $rke2_dir/agent/logs/kubelet.log 2>&1", '/tmp/rke2_kubelet.log', {%opts});
     save_and_upload_log("$tail $rke2_dir/agent/containerd/containerd.log 2>&1", '/tmp/rke2_containerd.log', {%opts});
     save_and_upload_log("$ctr i ls -q 2>&1", '/tmp/rke2_images.log', {%opts});
+}
+
+sub upload_host_selinux_report {
+    # Collect the SELinux, loop device and file system tool state of the host.
+    # The disks-images-provider pod runs losetup, mkfs.ext4 and chcon in the
+    # host namespace, so these facts show why it can fail. It only reads and
+    # never dies, so a post_fail_hook can call it at any time.
+    my %opts = (screenshot => 0, timeout => 120);
+    # Each entry is a heading and a command. A missing tool only adds a line.
+    my @checks = (
+        ['getenforce', 'getenforce'],
+        ['sestatus', 'sestatus'],
+        ['packages', 'rpm -q e2fsprogs selinux-policy container-selinux'],
+        ['tools', 'command -v mkfs.ext4 losetup chcon'],
+        ['loop devices', 'ls -l /dev/loop*'],
+        ['losetup -a', 'losetup -a'],
+        ['svirt_sandbox_file_t', 'command -v seinfo >/dev/null && seinfo -t svirt_sandbox_file_t'],
+        ['container_file_t', 'command -v seinfo >/dev/null && seinfo -t container_file_t'],
+        ['AVC denials', '(ausearch -m avc -ts today || journalctl -t audit --no-pager || grep avc /var/log/audit/audit.log) | tail -200'],
+        ['host image directories', 'ls -laZ /tmp/hostImages /mnt/local-storage']
+    );
+    my $cmds = join('; ', map { "echo '=== $_->[0]'; $_->[1]" } @checks);
+
+    save_and_upload_log("($cmds) 2>&1", '/tmp/host_selinux_report.log', {%opts});
 }
 
 1;

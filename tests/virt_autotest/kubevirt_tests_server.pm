@@ -982,16 +982,27 @@ sub upload_cluster_diagnostics {
         ['kubevirt_pods', "$kubectl -n kubevirt describe pods"],
         ['cdi_pods', "$kubectl -n cdi describe pods"]
     );
-    # Logs of all containers, including the init containers, of the node-helper
-    # pods. The previous containers do not always exist, so errors are kept.
-    foreach my $log ('', '--previous') {
-        my $name = $log ? 'kubevirt_ci_logs_previous' : 'kubevirt_ci_logs';
-        push @reports, [$name, "for p in \$($kubectl -n kubevirt-ci get pods -o name); do echo \"=== \$p\"; $kubectl -n kubevirt-ci logs \$p --all-containers --prefix --timestamps $log; done"];
-    }
+    # Logs of the node-helper pods and of the KubeVirt pods, for example the
+    # crash looping disks-images-provider.
+    push @reports, pod_log_reports($kubectl, 'kubevirt-ci', 'kubevirt_ci_logs');
+    push @reports, pod_log_reports($kubectl, 'kubevirt', 'kubevirt_logs');
 
     foreach my $report (@reports) {
         save_and_upload_log("($report->[1]) 2>&1", "/tmp/cluster_$report->[0].log", {%opts});
     }
+}
+
+sub pod_log_reports {
+    my ($kubectl, $namespace, $name) = @_;
+    # Logs of all containers, including the init containers, of all pods in
+    # the namespace. The previous containers do not always exist, so errors
+    # are kept.
+    my @reports;
+    foreach my $log ('', '--previous') {
+        my $suffix = $log ? '_previous' : '';
+        push @reports, ["$name$suffix", "for p in \$($kubectl -n $namespace get pods -o name); do echo \"=== \$p\"; $kubectl -n $namespace logs \$p --all-containers --prefix --timestamps $log; done"];
+    }
+    return @reports;
 }
 
 sub post_fail_hook {
@@ -1003,6 +1014,7 @@ sub post_fail_hook {
     save_and_upload_systemd_unit_log('rke2-server.service');
     upload_cluster_diagnostics();
     upload_node_logs();
+    upload_host_selinux_report();
 }
 
 1;
