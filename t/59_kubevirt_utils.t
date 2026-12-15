@@ -301,6 +301,55 @@ YAML
     throws_ok { replace_mirror_image('mirror.example', 'disks-images-provider', '1.8.4', "$manifest") } qr/failed/, 'fail when there is nothing to rewrite';
 };
 
+subtest 'Work around the missing losetup --verbose in the disks-images-provider entrypoint' => sub {
+    my $dir = tempdir;
+    my $manifest = $dir->child('disks-images-provider.yaml');
+    my $original = <<'YAML';
+      containers:
+        - name: target
+          image: mirror.example:5000/disks-images-provider:1.8.4
+          imagePullPolicy: Always
+        - name: other
+          image: mirror.example:5000/other:1.8.4
+YAML
+    my $host_has_verbose = 0;
+    my @commands;
+    $mock->redefine(script_run => sub { push @commands, $_[0]; return $host_has_verbose ? 0 : 1 });
+    $mock->redefine(assert_script_run => sub { push @commands, $_[0]; return system('sh', '-c', $_[0]) == 0 ? 0 : die "failed: $_[0]" });
+    my $cwd = Mojo::File->new('.')->to_abs;
+    chdir "$dir";
+
+    $manifest->spurt($original);
+    $host_has_verbose = 1;
+    is(patch_losetup_verbose("$manifest"), 0, 'report no change when the host losetup has --verbose');
+    is($manifest->slurp, $original, 'leave the manifest as is');
+    like($commands[0], qr/losetup --help \| grep -q -- '--verbose'/, 'decide at run time, not by version');
+
+    $host_has_verbose = 0;
+    is(patch_losetup_verbose("$manifest"), 1, 'report the change when the host losetup lacks --verbose');
+    is($manifest->slurp, <<'YAML', 'override the command of the image line, keep the indentation and the rest');
+      containers:
+        - name: target
+          image: mirror.example:5000/disks-images-provider:1.8.4
+          command:
+          - /bin/bash
+          - -c
+          - sed 's/losetup --verbose /losetup /' /entrypoint.sh > /tmp/entrypoint.sh && exec /bin/bash /tmp/entrypoint.sh
+          imagePullPolicy: Always
+        - name: other
+          image: mirror.example:5000/other:1.8.4
+YAML
+
+    $manifest->spurt("          image: mirror.example:5000/other:1.8.4\n");
+    throws_ok { patch_losetup_verbose("$manifest") } qr/failed/, 'fail when the manifest has no disks-images-provider image';
+
+    chdir "$cwd";
+    @commands = ();
+    $mock->redefine(assert_script_run => sub { push @commands, $_[0]; return 0 });
+    assert_losetup_workaround();
+    like($commands[0], qr/kubectl -n kubevirt get daemonset disks-images-provider .*\.name=="target".*\.command.*grep -Fq 'exec \/bin\/bash \/tmp\/entrypoint\.sh'/, 'check the applied DaemonSet');
+};
+
 subtest 'Accept testing manifests from the tests package only' => sub {
     my $dir = tempdir;
     my @files = qw(rbac-for-testing.yaml disks-images-provider.yaml uploadproxy-nodeport.yaml);

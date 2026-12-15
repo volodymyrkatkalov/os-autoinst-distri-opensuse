@@ -399,6 +399,7 @@ sub deploy_kubevirt_manifests {
     our $local_registry_fqdn;
     # Selected registry path and tag per component, for the runtime image check
     my ($kubevirt_image, $cdi_image);
+    my $losetup_patched = 0;
 
     # Workaround for failure 'MountVolume.SetUp failed for volume "local-storage" : mkdir /mnt/local-storage: read-only file system'
     assert_script_run('mkdir -p /root/tmp && mount -o bind /root/tmp /mnt') if (is_transactional);
@@ -482,6 +483,8 @@ sub deploy_kubevirt_manifests {
             assert_script_run("cp $manifest .");
             $manifest = 'disks-images-provider.yaml';
             replace_mirror_image($local_registry_fqdn, 'disks-images-provider', $kubevirt_ver, $manifest);
+            # util-linux 2.42 dropped losetup --verbose, which the entrypoint uses (poo#195341)
+            $losetup_patched = patch_losetup_verbose($manifest);
         }
         assert_no_quay_images($operator_manifest, $cr_manifest, $cdi_operator_manifest, $cdi_cr_manifest, @testing_manifests);
     }
@@ -546,6 +549,7 @@ sub deploy_kubevirt_manifests {
     }
 
     assert_script_run("kubectl apply -f $_") foreach (@testing_manifests);
+    assert_losetup_workaround() if $losetup_patched;
 
     if ($kubevirt_ver lt "0.50.0") {
         my $hostname = script_output('hostname');

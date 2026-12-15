@@ -35,6 +35,8 @@ our @EXPORT = qw(
   mirror_image
   assert_mirror_image_tags
   replace_mirror_image
+  patch_losetup_verbose
+  assert_losetup_workaround
   packaged_testing_manifests
   get_versioned_kubevirt_release
   manifest_image_names
@@ -371,6 +373,32 @@ sub replace_mirror_image {
     assert_script_run(qq(sed -E -i "s#quay\\.io/kubevirt/$image:v?$version_re([[:space:]\\"']|\$)#$mirror\\1#g" $manifest));
     assert_script_run("grep -Fq '$mirror' $manifest");
     assert_script_run(qq(! grep -n 'quay\\.io/kubevirt/$image' $manifest));
+}
+
+sub patch_losetup_verbose {
+    # util-linux 2.42 (SLES 16.1) dropped "losetup --verbose", but the
+    # disks-images-provider entrypoint calls it through chroot /host. Decide at
+    # run time: when the host losetup lacks the option, make the target
+    # container run a copy of the entrypoint without it. The rewrite is
+    # yq-free and asserted, because sed exits 0 when it replaces nothing.
+    # Return true when the manifest was changed.
+    my ($manifest) = @_;
+    return 0 if script_run("losetup --help | grep -q -- '--verbose'") == 0;
+    # The image line is the anchor: add the command below it, with its indentation.
+    # The exec keeps the entrypoint as PID 1, so its TERM trap still works.
+    my $sed_script = <<'SED';
+s#^( +)(image: .*/disks-images-provider:.*)$#\1\2\n\1command:\n\1- /bin/bash\n\1- -c\n\1- sed 's/losetup --verbose /losetup /' /entrypoint.sh > /tmp/entrypoint.sh \&\& exec /bin/bash /tmp/entrypoint.sh#
+SED
+    assert_script_run("cat > losetup-verbose.sed <<'EOF'\n${sed_script}EOF");
+    assert_script_run("sed -E -i -f losetup-verbose.sed $manifest");
+    assert_script_run("grep -Fq 'exec /bin/bash /tmp/entrypoint.sh' $manifest");
+    record_info('losetup workaround', 'The host losetup (util-linux 2.42) has no --verbose, which the disks-images-provider entrypoint uses. The container runs a copy of the entrypoint without it.');
+    return 1;
+}
+
+sub assert_losetup_workaround {
+    # Prove that the applied DaemonSet carries the entrypoint override
+    assert_script_run(q{kubectl -n kubevirt get daemonset disks-images-provider -o jsonpath='{.spec.template.spec.containers[?(@.name=="target")].command}' | grep -Fq 'exec /bin/bash /tmp/entrypoint.sh'});
 }
 
 sub packaged_testing_manifests {
