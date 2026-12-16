@@ -39,6 +39,10 @@ sub run {
     }
 
     barrier_wait('kubevirt_test_done');
+    # The server runs the tests and may fail while the agent passes. A failing
+    # pod may have run on this node, so always collect its SELinux state. The
+    # barrier is already passed, so this cannot block the server.
+    upload_host_selinux_report();
 }
 
 sub rke2_agent_setup {

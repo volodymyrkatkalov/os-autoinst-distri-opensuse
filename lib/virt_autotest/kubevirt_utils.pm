@@ -441,6 +441,11 @@ sub upload_host_selinux_report {
     # host namespace, so these facts show why it can fail. It only reads and
     # never dies, so a post_fail_hook can call it at any time.
     my %opts = (screenshot => 0, timeout => 120);
+    # Search since boot, not since today, so a run across midnight is complete.
+    # Older ausearch versions do not know the boot keyword, so keep a fallback.
+    my $avc_types = 'avc,user_avc,selinux_err';
+    my $avc_since_boot = "ausearch -m $avc_types -ts boot";
+    my $avc_any = "ausearch -m $avc_types";
     # Each entry is a heading and a command. A missing tool only adds a line.
     my @checks = (
         ['getenforce', 'getenforce'],
@@ -451,8 +456,11 @@ sub upload_host_selinux_report {
         ['losetup -a', 'losetup -a'],
         ['svirt_sandbox_file_t', 'command -v seinfo >/dev/null && seinfo -t svirt_sandbox_file_t'],
         ['container_file_t', 'command -v seinfo >/dev/null && seinfo -t container_file_t'],
-        ['AVC denials', '(ausearch -m avc -ts today || journalctl -t audit --no-pager || grep avc /var/log/audit/audit.log) | tail -200'],
-        ['host image directories', 'ls -laZ /tmp/hostImages /mnt/local-storage']
+        ['AVC denials since boot', "($avc_since_boot || $avc_any || journalctl -k -b -t audit --no-pager || grep -E 'avc|selinux_err' /var/log/audit/audit.log) | tail -200"],
+        ['AVC lines in dmesg', "dmesg | grep -iE 'avc: |selinux' | tail -100"],
+        ['host image directories', 'ls -laZ /tmp/hostImages /mnt/local-storage'],
+        ['kubelet empty-dir volumes', 'ls -lZn /var/lib/kubelet/pods/*/volumes/kubernetes.io~empty-dir | head -150'],
+        ['host-disk paths', 'ls -lZnR /var/provision/kubevirt.io/tests /var/run/kubevirt-private/vmi-disks | head -150']
     );
     my $cmds = join('; ', map { "echo '=== $_->[0]'; $_->[1]" } @checks);
 

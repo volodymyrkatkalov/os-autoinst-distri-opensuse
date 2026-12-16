@@ -22,6 +22,7 @@ use Config::Tiny;
 use virt_autotest::kubevirt_utils;
 
 our $if_case_fail;
+my $diagnostics_uploaded = 0;
 my @full_tests = (
     'vmi_lifecycle_test',
     'vm_test',
@@ -88,6 +89,12 @@ sub run {
     }
 
     $self->run_virt_tests();
+    # Record the pod placement while the events still exist. The agent waits
+    # at the barrier and the diagnostics have timeouts, so they cannot hang.
+    if ($if_case_fail) {
+        upload_cluster_diagnostics();
+        $diagnostics_uploaded = 1;
+    }
     barrier_wait('kubevirt_test_done');
     die "Testing failed, please check details." if ($if_case_fail);
 }
@@ -982,6 +989,11 @@ sub upload_cluster_diagnostics {
         ['nodes', "$kubectl get nodes -o wide"],
         ['pods', "$kubectl get pods -A -o wide"],
         ['events', "$kubectl get events -A --sort-by=.lastTimestamp"],
+        # Map a failed test to a node. The VMI and virt-launcher pods exist
+        # only while a test runs, so the Scheduled events show where they ran.
+        ['vmi_nodes', "$kubectl get vmi -A -o wide; $kubectl get pods -A -o wide | grep -E 'NAME|virt-launcher'"],
+        ['scheduled_events', "$kubectl get events -A --field-selector reason=Scheduled --sort-by=.lastTimestamp | grep -E 'NAMESPACE|virt-launcher'"],
+        ['warning_events', "$kubectl get events -A --field-selector type=Warning --sort-by=.lastTimestamp"],
         ['kubevirt_ci_pods', "$kubectl -n kubevirt-ci describe pods"],
         ['kubevirt_pods', "$kubectl -n kubevirt describe pods"],
         ['cdi_pods', "$kubectl -n cdi describe pods"]
@@ -1016,7 +1028,7 @@ sub post_fail_hook {
     save_and_upload_log('dmesg', '/tmp/dmesg.log', {screenshot => 0});
     save_and_upload_log('systemctl list-units -l', '/tmp/systemd_units.log', {screenshot => 0});
     save_and_upload_systemd_unit_log('rke2-server.service');
-    upload_cluster_diagnostics();
+    upload_cluster_diagnostics() unless $diagnostics_uploaded;
     upload_node_logs();
     upload_host_selinux_report();
 }

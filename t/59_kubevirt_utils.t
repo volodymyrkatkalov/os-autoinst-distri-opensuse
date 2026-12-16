@@ -427,6 +427,20 @@ subtest 'Reject pods that run quay.io images in any namespace' => sub {
     unlike($@, qr/quay\.io-mirror/, 'do not flag a path that only contains the name');
 };
 
+subtest 'The host SELinux report searches AVC since boot and stays bounded' => sub {
+    my ($cmd, $file);
+    $mock->redefine(save_and_upload_log => sub { ($cmd, $file) = @_ });
+    upload_host_selinux_report();
+    is($file, '/tmp/host_selinux_report.log', 'write the report to the known log file');
+    like($cmd, qr/ausearch -m avc,user_avc,selinux_err -ts boot/, 'search all AVC record types since boot');
+    unlike($cmd, qr/-ts today/, 'do not limit the search to today');
+    like($cmd, qr/\|\| ausearch -m avc,user_avc,selinux_err \|\| journalctl/, 'keep the fallbacks');
+    like($cmd, qr/dmesg \| grep -iE 'avc: \|selinux'/, 'collect the AVC lines of the kernel log');
+    like($cmd, qr{ls -lZn /var/lib/kubelet/pods/\*/volumes/kubernetes\.io~empty-dir \| head}, 'list the empty-dir volumes with numeric labels and bound them');
+    like($cmd, qr{ls -lZnR /var/provision/kubevirt\.io/tests /var/run/kubevirt-private/vmi-disks \| head}, 'list the host-disk paths and bound them');
+    unlike($cmd, qr/<<|EOF/, 'use no heredoc');
+};
+
 subtest 'The 16.1 smoke schedule selects both roles and pins the streams' => sub {
     my $schedule = Test::MockModule->new('scheduler');
     my @modules;
