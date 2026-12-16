@@ -317,6 +317,8 @@ YAML
     $mock->redefine(script_run => sub { push @commands, $_[0]; return $host_has_verbose ? 0 : 1 });
     $mock->redefine(assert_script_run => sub { push @commands, $_[0]; return system('sh', '-c', $_[0]) == 0 ? 0 : die "failed: $_[0]" });
     my $cwd = Mojo::File->new('.')->to_abs;
+    my $sed_file = $cwd->child('data/virt_autotest/kubevirt_tests/losetup-verbose.sed');
+    $mock->redefine(data_url => sub { return "file://$sed_file" if $_[0] eq 'virt_autotest/kubevirt_tests/losetup-verbose.sed'; die "Unexpected data file: $_[0]" });
     chdir "$dir";
 
     $manifest->spurt($original);
@@ -327,6 +329,8 @@ YAML
 
     $host_has_verbose = 0;
     is(patch_losetup_verbose("$manifest"), 1, 'report the change when the host losetup lacks --verbose');
+    ok((grep { /^curl .*losetup-verbose\.sed -o losetup-verbose\.sed$/ } @commands), 'fetch the sed script as a data file');
+    is(scalar(grep { /<</ } @commands), 0, 'use no heredoc in any command');
     is($manifest->slurp, <<'YAML', 'override the command of the image line, keep the indentation and the rest');
       containers:
         - name: target

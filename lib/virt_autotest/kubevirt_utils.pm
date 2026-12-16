@@ -384,12 +384,12 @@ sub patch_losetup_verbose {
     # Return true when the manifest was changed.
     my ($manifest) = @_;
     return 0 if script_run("losetup --help | grep -q -- '--verbose'") == 0;
-    # The image line is the anchor: add the command below it, with its indentation.
-    # The exec keeps the entrypoint as PID 1, so its TERM trap still works.
-    my $sed_script = <<'SED';
-s#^( +)(image: .*/disks-images-provider:.*)$#\1\2\n\1command:\n\1- /bin/bash\n\1- -c\n\1- sed 's/losetup --verbose /losetup /' /entrypoint.sh > /tmp/entrypoint.sh \&\& exec /bin/bash /tmp/entrypoint.sh#
-SED
-    assert_script_run("cat > losetup-verbose.sed <<'EOF'\n${sed_script}EOF");
+    # The sed script is a data file, not a heredoc: assert_script_run appends
+    # its exit marker to the same line, so a heredoc never ends and hangs the shell.
+    # The script uses the image line as the anchor: it adds the command below
+    # it, with its indentation. The exec keeps the entrypoint as PID 1, so its
+    # TERM trap still works.
+    assert_script_run("curl -sSf " . data_url('virt_autotest/kubevirt_tests/losetup-verbose.sed') . " -o losetup-verbose.sed");
     assert_script_run("sed -E -i -f losetup-verbose.sed $manifest");
     assert_script_run("grep -Fq 'exec /bin/bash /tmp/entrypoint.sh' $manifest");
     record_info('losetup workaround', 'The host losetup (util-linux 2.42) has no --verbose, which the disks-images-provider entrypoint uses. The container runs a copy of the entrypoint without it.');
