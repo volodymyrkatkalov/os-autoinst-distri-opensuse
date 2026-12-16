@@ -680,8 +680,8 @@ EOF
     assert_script_run("kubectl patch cdi cdi --type merge --patch-file 1210696_1210863.yaml");
 
     # bsc#1210856
-    assert_script_run("mkdir -p /var/provision/kubevirt.io/tests && mount -t tmpfs tmpfs /var/provision/kubevirt.io/tests");
-    assert_script_run("echo 'tmpfs /var/provision/kubevirt.io/tests tmpfs rw 0 0' >> /etc/fstab");
+    assert_script_run("mkdir -p /var/provision/kubevirt.io/tests && mount -t tmpfs -o context=system_u:object_r:container_file_t:s0 tmpfs /var/provision/kubevirt.io/tests");
+    assert_script_run("echo 'tmpfs /var/provision/kubevirt.io/tests tmpfs rw,context=system_u:object_r:container_file_t:s0 0 0' >> /etc/fstab");
 
     # bsc#1210884
     assert_script_run(qq(kubectl -n kubevirt patch kubevirt kubevirt --type merge --patch '{"spec": {"configuration": {"developerConfiguration": {"pvcTolerateLessSpaceUpToPercent": 30}}}}'));

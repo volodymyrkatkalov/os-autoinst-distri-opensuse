@@ -158,8 +158,8 @@ __END
     assert_script_run('kubectl get nodes');
 
     # bsc#1210856
-    assert_script_run("mkdir -p /var/provision/kubevirt.io/tests && mount -t tmpfs tmpfs /var/provision/kubevirt.io/tests");
-    assert_script_run("echo 'tmpfs /var/provision/kubevirt.io/tests tmpfs rw 0 0' >> /etc/fstab");
+    assert_script_run("mkdir -p /var/provision/kubevirt.io/tests && mount -t tmpfs -o context=system_u:object_r:container_file_t:s0 tmpfs /var/provision/kubevirt.io/tests");
+    assert_script_run("echo 'tmpfs /var/provision/kubevirt.io/tests tmpfs rw,context=system_u:object_r:container_file_t:s0 0 0' >> /etc/fstab");
 }
 
 sub check_service_status {
