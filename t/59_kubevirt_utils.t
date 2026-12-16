@@ -441,6 +441,26 @@ subtest 'The host SELinux report searches AVC since boot and stays bounded' => s
     unlike($cmd, qr/<<|EOF/, 'use no heredoc');
 };
 
+subtest 'Label the host-disk tmpfs only when SELinux is enabled' => sub {
+    my ($selinuxenabled_rc, @commands);
+    $mock->redefine(script_run => sub { push @commands, $_[0]; return $_[0] eq 'selinuxenabled' ? $selinuxenabled_rc : 0 });
+    $mock->redefine(assert_script_run => sub { push @commands, $_[0] });
+    my $dir = '/var/provision/kubevirt.io/tests';
+    my $context = 'context=system_u:object_r:container_file_t:s0';
+
+    $selinuxenabled_rc = 0;    # exit code 0: SELinux is enabled
+    mount_host_disk_tmpfs();
+    is_deeply(\@commands, ['selinuxenabled', "mkdir -p $dir && mount -t tmpfs -o $context tmpfs $dir",
+            "echo 'tmpfs $dir tmpfs rw,$context 0 0' >> /etc/fstab"], 'add the context to the mount and fstab line with SELinux');
+
+    @commands = ();
+    $selinuxenabled_rc = 1;    # non-zero: SELinux is disabled or missing
+    mount_host_disk_tmpfs();
+    is_deeply(\@commands, ['selinuxenabled', "mkdir -p $dir && mount -t tmpfs tmpfs $dir",
+            "echo 'tmpfs $dir tmpfs rw 0 0' >> /etc/fstab"], 'keep the plain tmpfs without SELinux');
+    unlike(join("\n", @commands), qr/<<|EOF/, 'use no heredoc');
+};
+
 subtest 'The 16.1 smoke schedule selects both roles and pins the streams' => sub {
     my $schedule = Test::MockModule->new('scheduler');
     my @modules;

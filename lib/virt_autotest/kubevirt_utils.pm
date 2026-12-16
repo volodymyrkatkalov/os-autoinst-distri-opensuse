@@ -45,6 +45,7 @@ our @EXPORT = qw(
   assert_no_quay_pod_images
   upload_node_logs
   upload_host_selinux_report
+  mount_host_disk_tmpfs
 );
 
 sub set_grub_timeout {
@@ -465,6 +466,18 @@ sub upload_host_selinux_report {
     my $cmds = join('; ', map { "echo '=== $_->[0]'; $_->[1]" } @checks);
 
     save_and_upload_log("($cmds) 2>&1", '/tmp/host_selinux_report.log', {%opts});
+}
+
+sub mount_host_disk_tmpfs {
+    # bsc#1210856: the host-disk tests need a plain tmpfs, mounted now and at boot.
+    # container_file_t lets qemu in virt-launcher open the HostDisk images on it.
+    # A host without SELinux rejects the context option, so add it only when
+    # SELinux is enabled (selinuxenabled also fails when the tool is missing).
+    my $dir = '/var/provision/kubevirt.io/tests';
+    my $options = script_run('selinuxenabled') == 0 ? 'context=system_u:object_r:container_file_t:s0' : '';
+    my $fstab_options = join(',', 'rw', $options || ());
+    assert_script_run("mkdir -p $dir && mount -t tmpfs " . ($options ? "-o $options " : '') . "tmpfs $dir");
+    assert_script_run("echo 'tmpfs $dir tmpfs $fstab_options 0 0' >> /etc/fstab");
 }
 
 1;
