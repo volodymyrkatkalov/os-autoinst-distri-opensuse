@@ -764,7 +764,8 @@ EOF
     $private_reg = "$local_registry_fqdn:5000";
     # Dynamically get the value of the parameter "-container-tag" and "-previous-utility-container-tag or -utility-container-tag"
     $container_tag = (split('-', $kubevirt_ver))[0];
-    $utility_container_tag = (split('-', $pre_rel_tag))[0];
+    # Up to 1.7.0 the previous release provides the utility images. Later releases use the tested version.
+    $utility_container_tag = package_version_cmp($kubevirt_ver, '1.7.0') > 0 ? $container_tag : (split('-', $pre_rel_tag))[0];
     # Check if the container tag exists in local private registry
     my $reg_tags = script_output("curl $private_reg/v2/alpine-container-disk-demo/tags/list | jq -r '.tags[]' | sort -V");
     die "Container tag $container_tag is not mirrored in the private registry $private_reg, present tags:\n$reg_tags" if ($reg_tags !~ /^\Q$container_tag\E$/m);
@@ -775,6 +776,9 @@ EOF
           "-previous-utility-container-registry=$private_reg " .
           "-previous-utility-container-tag=$utility_container_tag";
     } elsif (package_version_cmp($kubevirt_ver, '1.7.0') > 0) {
+        # The utility image carries the test tooling of the tested version, so it must be mirrored too
+        my $util_tags = script_output("curl $private_reg/v2/alpine-with-test-tooling-container-disk/tags/list | jq -r '.tags[]' | sort -V");
+        die "Utility container tag $utility_container_tag is not mirrored in the private registry $private_reg, present tags:\n$util_tags" if ($util_tags !~ /^\Q$utility_container_tag\E$/m);
         $additional_reg_tag = "$additional_reg_tag " .
           "-container-prefix=$private_reg -container-tag=$container_tag " .
           "-utility-container-prefix=$private_reg " .
