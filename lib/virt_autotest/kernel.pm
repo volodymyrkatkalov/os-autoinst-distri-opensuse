@@ -17,7 +17,7 @@ use warnings;
 use testapi;
 use version_utils;
 
-our @EXPORT = qw(check_virt_kernel);
+our @EXPORT = qw(check_virt_kernel is_pkg_from_test_repo validate_mu_package);
 
 sub check_virt_kernel {
     my %args = @_;
@@ -55,6 +55,48 @@ sub check_virt_kernel {
         assert_script_run("$go_to_target $dmesg | tee -a $log_file");
     }
     save_screenshot;
+}
+
+=head2 is_pkg_from_test_repo
+
+    is_pkg_from_test_repo($installed, $search);
+
+Return true if an installed build of a package is also offered by a C<TEST_E<lt>nE<gt>> repository.
+C<$installed> is the output of C<rpm -q E<lt>pkgE<gt>>. C<$search> is the output of
+C<zypper search --match-exact --details E<lt>pkgE<gt>>. The check compares builds, not repository
+names: a released repository may offer the same build and be the one zypper names.
+
+=cut
+
+sub is_pkg_from_test_repo {
+    my ($installed, $search) = @_;
+    my %installed = map { s/^\s+|\s+$//gr => 1 } grep { /\S/ } split(/\n/, $installed);
+    foreach my $line (split(/\n/, $search)) {
+        my (undef, $name, undef, $version, $arch, $repo) = map { s/^\s+|\s+$//gr } split(/\|/, $line);
+        next unless defined $repo && $repo =~ /^TEST_\d+$/;
+        return 1 if $installed{"$name-$version.$arch"};
+    }
+    return 0;
+}
+
+=head2 validate_mu_package
+
+    validate_mu_package($pkg, target => $guest);
+
+Verify that the installed build of C<$pkg> is the one offered by a C<TEST_E<lt>nE<gt>> repository
+and that no newer build is available. Run on C<localhost> or, with C<target>, over ssh on a guest.
+
+=cut
+
+sub validate_mu_package {
+    my ($pkg, %args) = @_;
+    my $target = $args{target} // 'localhost';
+    my $go_to_target = $target eq 'localhost' ? '' : "ssh root\@$target";
+
+    validate_script_output("$go_to_target zypper if $pkg", sub { m/up-to-date/ });
+    my $installed = script_output("$go_to_target rpm -q $pkg");
+    my $search = script_output("$go_to_target zypper search --match-exact --details $pkg");
+    die "Installed $pkg on $target is not offered by any TEST repository:\n$installed\n$search" unless is_pkg_from_test_repo($installed, $search);
 }
 
 1;
