@@ -17,7 +17,7 @@ use warnings;
 use testapi;
 use version_utils;
 
-our @EXPORT = qw(check_virt_kernel is_pkg_from_test_repo validate_mu_package);
+our @EXPORT = qw(check_virt_kernel newest_installed_build is_pkg_from_test_repo validate_mu_package);
 
 sub check_virt_kernel {
     my %args = @_;
@@ -57,24 +57,43 @@ sub check_virt_kernel {
     save_screenshot;
 }
 
+=head2 newest_installed_build
+
+    my $build = newest_installed_build($last);
+
+Return the newest installed build of a package as name-version-release.arch, or undef if the package
+is not installed. C<$last> is the output of C<rpm -q --last E<lt>pkgE<gt>>, which lists the most
+recently installed build first, one build per line followed by its install date.
+
+=cut
+
+sub newest_installed_build {
+    my ($last) = @_;
+    my ($first) = grep { /\S/ } split(/\n/, $last // '');
+    return undef unless defined $first;
+    my ($build) = split(/\s+/, $first =~ s/^\s+//r);
+    return $build =~ /^\S+-[^-\s]+-[^-\s]+\.[^.\s]+$/ ? $build : undef;
+}
+
 =head2 is_pkg_from_test_repo
 
-    is_pkg_from_test_repo($installed, $search);
+    is_pkg_from_test_repo($build, $search);
 
-Return true if an installed build of a package is also offered by a C<TEST_E<lt>nE<gt>> repository.
-C<$installed> is the output of C<rpm -q E<lt>pkgE<gt>>. C<$search> is the output of
+Return true if C<$build>, the newest installed build of a package, is also offered by a
+C<TEST_E<lt>nE<gt>> repository. C<$search> is the output of
 C<zypper search --match-exact --details E<lt>pkgE<gt>>. The check compares builds, not repository
-names: a released repository may offer the same build and be the one zypper names.
+names: a released repository may offer the same build and be the one zypper names. Older builds
+that are still installed do not count.
 
 =cut
 
 sub is_pkg_from_test_repo {
-    my ($installed, $search) = @_;
-    my %installed = map { s/^\s+|\s+$//gr => 1 } grep { /\S/ } split(/\n/, $installed);
+    my ($build, $search) = @_;
+    return 0 unless $build;
     foreach my $line (split(/\n/, $search)) {
         my (undef, $name, undef, $version, $arch, $repo) = map { s/^\s+|\s+$//gr } split(/\|/, $line);
         next unless defined $repo && $repo =~ /^TEST_\d+$/;
-        return 1 if $installed{"$name-$version.$arch"};
+        return 1 if "$name-$version.$arch" eq $build;
     }
     return 0;
 }
@@ -83,8 +102,9 @@ sub is_pkg_from_test_repo {
 
     validate_mu_package($pkg, target => $guest);
 
-Verify that the installed build of C<$pkg> is the one offered by a C<TEST_E<lt>nE<gt>> repository
-and that no newer build is available. Run on C<localhost> or, with C<target>, over ssh on a guest.
+Verify that the newest installed build of C<$pkg> is offered by a C<TEST_E<lt>nE<gt>> repository
+and that no newer build is available. Older installed builds, such as kernels kept from an earlier
+update, are ignored. Run on C<localhost> or, with C<target>, over ssh on a guest.
 
 =cut
 
@@ -94,9 +114,9 @@ sub validate_mu_package {
     my $go_to_target = $target eq 'localhost' ? '' : "ssh root\@$target";
 
     validate_script_output("$go_to_target zypper if $pkg", sub { m/up-to-date/ });
-    my $installed = script_output("$go_to_target rpm -q $pkg");
+    my $build = newest_installed_build(script_output("$go_to_target rpm -q --last $pkg"));
     my $search = script_output("$go_to_target zypper search --match-exact --details $pkg");
-    die "Installed $pkg on $target is not offered by any TEST repository:\n$installed\n$search" unless is_pkg_from_test_repo($installed, $search);
+    die "Newest installed build " . ($build // "of $pkg (none found)") . " on $target is not offered by any TEST repository:\n$search" unless is_pkg_from_test_repo($build, $search);
 }
 
 1;
