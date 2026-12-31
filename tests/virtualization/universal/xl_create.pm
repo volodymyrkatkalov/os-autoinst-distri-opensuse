@@ -50,6 +50,10 @@ sub run {
     assert_script_run "sed -rie 's/(uuid = \\W)(...)/\\1f00/gi' $_.xml.cfg" foreach (keys %virt_autotest::common::guests);
     assert_script_run "cat $_.xml.cfg | grep uuid" foreach (keys %virt_autotest::common::guests);
 
+    # FORCED-FAILURE VR ONLY (throwaway commit on top of the PR head): point the disk
+    # of every generated xl config at a missing file so that "xl create" fails.
+    assert_script_run "sed -i 's#target=/var/lib/libvirt/images#target=/var/lib/libvirt/images/forced-failure-#' $_.xml.cfg && grep -q forced-failure- $_.xml.cfg" foreach (keys %virt_autotest::common::guests);
+
     record_info "Start", "Start the new VM";
     xl_create_guest($_) foreach (keys %virt_autotest::common::guests);
     assert_script_run "xl list xl-$_" foreach (keys %virt_autotest::common::guests);
